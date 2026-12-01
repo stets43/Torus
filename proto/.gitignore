@@ -1,0 +1,10 @@
+# built from the sources here
+render
+bench
+demo
+demo2
+filt
+gen/
+*.keys
+*.raw
+__pycache__/
