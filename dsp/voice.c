@@ -28,13 +28,22 @@
 #include "synth.h"
 #include "mstring.h"
 
-static float T_SIN[OSC_N] DSP_POOL;      /* sin */
-static float T_D1[OSC_N] DSP_POOL;       /* Wave's addition with room for a 3rd harmonic: 0.5 sin 2x + 0.33 sin 3x */
-static float T_D2[OSC_N] DSP_POOL;
+#ifdef TORUS_WT                          /* (the wavetable voice: the additive one's buffers shrunk to nothing, unused) */
+#define AV_N 1
+#define AV_L 1
+#define AV_M 1
+#else
+#define AV_N OSC_N
+#define AV_L NUM_LAYERS
+#define AV_M MAX_NODES
+#endif
+static float T_SIN[AV_N] DSP_POOL;      /* sin */
+static float T_D1[AV_N] DSP_POOL;       /* Wave's addition with room for a 3rd harmonic: 0.5 sin 2x + 0.33 sin 3x */
+static float T_D2[AV_N] DSP_POOL;
 #define OSC_SH 20                           /* a 32-bit phase to a 4096-entry table */
 #define TAIL_N 4096
-static float T_T1[TAIL_N] DSP_POOL;      /* a bass note's partials 14..32, falling as 13/k (1/8 scale) */
-static float T_T2[TAIL_N] DSP_POOL;      /* ... and 33..64 */       /* ... with room for a 2nd only: 0.5 sin 2x */
+static float T_T1[AV_N] DSP_POOL;      /* a bass note's partials 14..32, falling as 13/k (1/8 scale) */
+static float T_T2[AV_N] DSP_POOL;      /* ... and 33..64 */       /* ... with room for a 2nd only: 0.5 sin 2x */
 
 static float LOG2K[MAX_HARM + 1];          /* flog2(k): the bank's tilt, k^-p, without a log each time */
 /* the slots of a note's partials: harmonics 1..13 (slots 0..12), then its undertones 1/2, 1/4, 1/8 (13..15). PM: each
@@ -69,9 +78,9 @@ static float g_lv_key[NUM_LAYERS][6], g_ph_key[NUM_LAYERS], g_ph_t[NUM_LAYERS][M
 #ifndef WAVE_EXACT
 #define WAVE_EXACT 1                                  /* (Wave on partials 1..this: exact; above it, the table) */
 #endif
-static float PS[NUM_LAYERS][MAX_NODES][19][3] DSP_POOL;   /* each exact oscillator's state and its e (16 partials, 3 copies) */
+static float PS[AV_L][AV_M][19][3] DSP_POOL;   /* each exact oscillator's state and its e (16 partials, 3 copies) */
 static float g_phop[NUM_LAYERS][MAX_HARM]; static uint32_t g_blk[NUM_LAYERS];   /* (Phase's offsets last block; blocks) */
-static uint32_t PK[NUM_LAYERS][MAX_NODES][19] DSP_POOL;  /* (1.0.7) the step each one's e was worked out for: a block
+static uint32_t PK[AV_L][AV_M][19] DSP_POOL;  /* (1.0.7) the step each one's e was worked out for: a block
                                                           at the same pitch takes e (and e/2) as they are */
 /* (1.0.7) a note's Tone weights, kept until its pitch or Tone moves: 1 / (1 + r^4) each partial (and the two tails'),
    Wave's share at its 2nd and 3rd, and the register's level. Worked out again only when they change */
@@ -113,7 +122,7 @@ static __attribute__((noinline)) void reg_ab(float f, float *ra, float *rb) {
     float o = flog2(f * (1.f / 350.f)), b = flog2(120.f / f) * (1.f / 1.2f);
     *ra = o > 0.f ? -.25f * o : 0.f;                          /* (1.0.8's) */
     *rb = (o > 0.f ? -1.25f * o : 0.f) + 1.5f * (b < 0.f ? 0.f : b > 1.f ? 1.f : b);   /* (Weight's: to -9 dB an octave, +9 dB under 120 Hz) */
-}static ToneC TC[NUM_LAYERS][MAX_NODES] DSP_POOL;
+}static ToneC TC[AV_L][AV_M] DSP_POOL;
 static float g_wkey[NUM_LAYERS] = {-1.f, -1.f};          /* (1.0.9) the Weight the notes' levels are for */
 /* (1.0.7) a note's weights, when its pitch or Tone moves (1.0.9: in the flash, with its fusion and Weight's terms) */
 static __attribute__((noinline)) void tone_refresh(ToneC *tc, float f, float ifc2, float w) {
@@ -125,7 +134,7 @@ static __attribute__((noinline)) void tone_refresh(ToneC *tc, float f, float ifc
     }
     for (int z = 0; z < 2; z++) { float mid = f * (z ? 46.f : 23.f), r2 = mid * mid * ifc2; tc->tt[z] = 1.f / (1.f + r2 * r2); }
 }
-static float PL[NUM_LAYERS][MAX_NODES][21] DSP_POOL;   /* each oscillator's level last block (slots: 16 partials, 3 copies,
+static float PL[AV_L][AV_M][21] DSP_POOL;   /* each oscillator's level last block (slots: 16 partials, 3 copies,
                                                           2 tails): this block ramps from it; -1 a voice starting */
 #ifdef OSC_SHADOW
 double g_shL[SUB], g_shR[SUB]; long g_shn[4], g_shv, g_shc[4];   /* (and voice-samples; oscillator-blocks of each kind) */ float g_eb[NUM_LAYERS][2][SUB], g_xb[NUM_LAYERS][2][SUB];   /* (each layer: error, exact) */       /* (the host's check: each oscillator again, exactly, in double) */
@@ -145,6 +154,7 @@ DSP_INL void sc_series(float r, float *sn, float *cs) {
    its state from its own phase: x = sin(ph - w), y = -cos(ph - w/2), so the first step lands on ph. Else the state goes
    on from the block before (ps): a recursion keeps its phase to the float, and a resync now and then (a voice every 64
    blocks, staggered), at a start, when the partial comes back or when Phase moves it keeps it on the 32-bit phase */
+#ifndef TORUS_WT
 DSP_RAM static __attribute__((noinline)) void mcf_seed(uint32_t ph, uint32_t ik, float *st, float *ps, uint32_t *pk, int sync) {
     float w = (float)ik * TURN, hs, hc;
     if (*pk == ik && ps[2] > 0.f) { st[2] = ps[2]; st[3] = .5f * ps[2]; st[4] = -1.f; }   /* (the same step: e as it was; cos only for Wave) */
@@ -228,10 +238,15 @@ DSP_RAM static __attribute__((noinline)) void o_tail(const OSeg *g, uint32_t ph,
 }
 static float g_thr[NUM_LAYERS] = {OSC_FLOOR, OSC_FLOOR};
 
+#endif
 void voices_init(void) {
     for (int k = 1; k <= MAX_HARM; k++) LOG2K[k] = flog2((float)k);
     for (int j = 0; j < MAX_HARM; j++) LOG2R[j] = flog2(PR[j]);
     for (int l = 0; l < NUM_LAYERS; l++) { g_lv_key[l][0] = -1.f; g_ph_key[l] = -1.f; }
+#ifdef TORUS_WT
+    wt_init();
+    return;
+#endif
     for (int i = 0; i < OSC_N; i++) {
         float x = (float)i / (float)OSC_N;
         T_SIN[i] = fsin(x);
@@ -436,7 +451,9 @@ void voices_tick(Synth *s, int l) {
     colour(L->amp, pval(s, P_V1_ODDEVEN + l), L->amc);      /* the layer's Odd/even, once a tick (the notes take it) */
     {   float w = pval(s, P_V1_WEIGHT + l);                   /* (1.0.9) Weight moved: the notes' levels again (a pitch's own: */
         if (w != g_wkey[l]) {                                 /*  the render, when it moves) */
+#ifndef TORUS_WT
             for (int i = 0; i < MAX_NODES; i++) if (TC[l][i].f > 0.f) TC[l][i].reg = fexp2(TC[l][i].ra + w * TC[l][i].rb);
+#endif
             g_wkey[l] = w;
         }
     }
@@ -450,6 +467,9 @@ void voices_tick(Synth *s, int l) {
 #endif
 /* Pluck's rate (1/T, per partial step, per second) for an amount: T from 1.5 s down to 25 ms; 0 off */
 DSP_INL float pluck_rate(float p) { return p > .01f ? (1.f / 1.5f) * fexp2(6.f * p) : 0.f; }
+#ifdef TORUS_WT
+DSP_RAM void layer_render(Synth *s, int l, float *Lo, float *Ro, int n) { wt_layer_render(s, l, Lo, Ro, n); }
+#else
 DSP_RAM void layer_render(Synth *s, int l, float *Lo, float *Ro, int n) {
 #ifdef OSC_SHADOW
     for (int t = 0; t < n; t++) g_shL[t] = g_shR[t] = 0.;
@@ -764,6 +784,7 @@ DSP_RAM void layer_render(Synth *s, int l, float *Lo, float *Ro, int n) {
 }
 
 /* layer l's waveform (the bank's function as it stands, sines) at phase ph, for a pitch f: the drums' Synth kit */
+#endif /* TORUS_WT */
 DSP_RAM float layer_wave(const Synth *s, int l, float ph, float f) {
     const float *a = s->layer[l].amp;
     float c2 = 2.f * fsin(ph + .25f), s0 = 0.f, s1 = fsin(ph), y = a[0] * s1;

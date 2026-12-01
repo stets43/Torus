@@ -8,379 +8,379 @@
  {
   "name": "pulse/none",
   "law": "sine",
-  "offset": 1025,
+  "offset": 1033,
   "move": 17.9
  },
  {
   "name": "sync/none",
   "law": "sine",
-  "offset": 2050,
+  "offset": 2066,
   "move": 6.2
  },
  {
   "name": "fm-1:1/none",
   "law": "sine",
-  "offset": 3075,
+  "offset": 3099,
   "move": 20.1
  },
  {
   "name": "fm-1:2/none",
   "law": "sine",
-  "offset": 4100,
+  "offset": 4132,
   "move": 18.5
  },
  {
   "name": "fm-2:1/none",
   "law": "sine",
-  "offset": 5125,
+  "offset": 5165,
   "move": 19.5
  },
  {
   "name": "fm-1:3/none",
   "law": "sine",
-  "offset": 6150,
+  "offset": 6198,
   "move": 24.1
  },
  {
   "name": "fold/none",
   "law": "sine",
-  "offset": 7175,
+  "offset": 7231,
   "move": 16.5
  },
  {
   "name": "drive/none",
   "law": "sine",
-  "offset": 8200,
+  "offset": 8264,
   "move": 17.6
  },
  {
   "name": "tri-fold/none",
   "law": "sine",
-  "offset": 9225,
+  "offset": 9297,
   "move": 13.4
  },
  {
   "name": "cheby/none",
   "law": "sine",
-  "offset": 10250,
+  "offset": 10330,
   "move": 20.1
  },
  {
   "name": "drawbar/none",
   "law": "sine",
-  "offset": 11275,
+  "offset": 11363,
   "move": 19.8
  },
  {
   "name": "vowel/none",
   "law": "crest",
-  "offset": 12300,
+  "offset": 12396,
   "move": 7.1
  },
  {
   "name": "reso-saw/none",
   "law": "sine",
-  "offset": 13325,
+  "offset": 13429,
   "move": 23.3
  },
  {
   "name": "tilt/none",
   "law": "sine",
-  "offset": 14350,
+  "offset": 14462,
   "move": 22.6
  },
  {
   "name": "spectra-a/none",
   "law": "crest",
-  "offset": 15375,
+  "offset": 15495,
   "move": 4.1
  },
  {
   "name": "spectra-b/none",
   "law": "crest",
-  "offset": 16400,
+  "offset": 16528,
   "move": 4.3
  },
  {
   "name": "spectra-c/none",
   "law": "random",
-  "offset": 17425,
+  "offset": 17561,
   "move": 6.6
  },
  {
   "name": "harm-series/none",
   "law": "crest",
-  "offset": 18450,
+  "offset": 18594,
   "move": 29.9
  },
  {
   "name": "odd-ladder/none",
   "law": "sine",
-  "offset": 19475,
+  "offset": 19627,
   "move": 29.0
  },
  {
   "name": "saw-square/darker",
   "law": "sine",
-  "offset": 20500,
+  "offset": 20660,
   "move": 13.6
  },
  {
   "name": "odd-ladder/comb-fine",
   "law": "sine",
-  "offset": 21525,
+  "offset": 21693,
   "move": 27.4
  },
  {
   "name": "spectra-c/darker",
   "law": "random",
-  "offset": 22550,
+  "offset": 22726,
   "move": 8.4
  },
  {
   "name": "spectra-b/darker",
   "law": "crest",
-  "offset": 23575,
+  "offset": 23759,
   "move": 4.3
  },
  {
   "name": "tilt/darker",
   "law": "sine",
-  "offset": 24600,
+  "offset": 24792,
   "move": 19.0
  },
  {
   "name": "pulse/darker",
   "law": "sine",
-  "offset": 25625,
+  "offset": 25825,
   "move": 18.3
  },
  {
   "name": "vowel/comb",
   "law": "crest",
-  "offset": 26650,
+  "offset": 26858,
   "move": 7.9
  },
  {
   "name": "sync/comb",
   "law": "sine",
-  "offset": 27675,
+  "offset": 27891,
   "move": 8.1
  },
  {
   "name": "reso-saw/comb-fine",
   "law": "sine",
-  "offset": 28700,
+  "offset": 28924,
   "move": 22.1
  },
  {
   "name": "harm-series/comb-fine",
   "law": "crest",
-  "offset": 29725,
+  "offset": 29957,
   "move": 28.8
  },
  {
   "name": "spectra-a/hollow",
   "law": "crest",
-  "offset": 30750,
+  "offset": 30990,
   "move": 4.4
  },
  {
   "name": "drive/comb-fine",
   "law": "sine",
-  "offset": 31775,
+  "offset": 32023,
   "move": 15.5
  },
  {
   "name": "tri-fold/comb",
   "law": "sine",
-  "offset": 32800,
+  "offset": 33056,
   "move": 13.4
  },
  {
   "name": "fm-1:2/comb-fine",
   "law": "sine",
-  "offset": 33825,
+  "offset": 34089,
   "move": 18.1
  },
  {
   "name": "fm-1:3/hollow",
   "law": "sine",
-  "offset": 34850,
+  "offset": 35122,
   "move": 22.4
  },
  {
   "name": "cheby/comb",
   "law": "sine",
-  "offset": 35875,
+  "offset": 36155,
   "move": 20.2
  },
  {
   "name": "drawbar/hollow",
   "law": "sine",
-  "offset": 36900,
+  "offset": 37188,
   "move": 16.7
  },
  {
   "name": "fold/comb",
   "law": "sine",
-  "offset": 37925,
+  "offset": 38221,
   "move": 17.0
  },
  {
   "name": "fm-2:1/comb",
   "law": "sine",
-  "offset": 38950,
+  "offset": 39254,
   "move": 18.9
  },
  {
   "name": "fm-1:1/hollow",
   "law": "sine",
-  "offset": 39975,
+  "offset": 40287,
   "move": 19.4
  },
  {
   "name": "odd-ladder/comb",
   "law": "sine",
-  "offset": 41000,
+  "offset": 41320,
   "move": 29.4
  },
  {
   "name": "saw-square/comb",
   "law": "sine",
-  "offset": 42025,
+  "offset": 42353,
   "move": 14.9
  },
  {
   "name": "sync/hollow",
   "law": "sine",
-  "offset": 43050,
+  "offset": 43386,
   "move": 6.3
  },
  {
   "name": "pulse/hollow",
   "law": "sine",
-  "offset": 44075,
+  "offset": 44419,
   "move": 14.8
  },
  {
   "name": "harm-series/comb",
   "law": "crest",
-  "offset": 45100,
+  "offset": 45452,
   "move": 30.2
  },
  {
   "name": "vowel/darker",
   "law": "crest",
-  "offset": 46125,
+  "offset": 46485,
   "move": 8.3
  },
  {
   "name": "tri-fold/comb-fine",
   "law": "sine",
-  "offset": 47150,
+  "offset": 47518,
   "move": 13.4
  },
  {
   "name": "reso-saw/darker",
   "law": "sine",
-  "offset": 48175,
+  "offset": 48551,
   "move": 17.5
  },
  {
   "name": "drive/darker",
   "law": "sine",
-  "offset": 49200,
+  "offset": 49584,
   "move": 12.5
  },
  {
   "name": "tilt/hollow",
   "law": "sine",
-  "offset": 50225,
+  "offset": 50617,
   "move": 23.1
  },
  {
   "name": "spectra-c/hollow",
   "law": "random",
-  "offset": 51250,
+  "offset": 51650,
   "move": 7.3
  },
  {
   "name": "spectra-b/hollow",
   "law": "crest",
-  "offset": 52275,
+  "offset": 52683,
   "move": 4.7
  },
  {
   "name": "spectra-a/darker",
   "law": "crest",
-  "offset": 53300,
+  "offset": 53716,
   "move": 4.7
  },
  {
   "name": "fm-1:3/comb-fine",
   "law": "sine",
-  "offset": 54325,
+  "offset": 54749,
   "move": 23.8
  },
  {
   "name": "fm-1:2/comb",
   "law": "sine",
-  "offset": 55350,
+  "offset": 55782,
   "move": 17.5
  },
  {
   "name": "fm-1:1/comb",
   "law": "sine",
-  "offset": 56375,
+  "offset": 56815,
   "move": 19.1
  },
  {
   "name": "drawbar/comb-fine",
   "law": "sine",
-  "offset": 57400,
+  "offset": 57848,
   "move": 18.8
  },
  {
   "name": "fm-2:1/hollow",
   "law": "sine",
-  "offset": 58425,
+  "offset": 58881,
   "move": 19.2
  },
  {
   "name": "fold/comb-fine",
   "law": "sine",
-  "offset": 59450,
+  "offset": 59914,
   "move": 15.7
  },
  {
   "name": "cheby/hollow",
   "law": "sine",
-  "offset": 60475,
+  "offset": 60947,
   "move": 18.6
  },
  {
   "name": "sync/darker",
   "law": "sine",
-  "offset": 61500,
+  "offset": 61980,
   "move": 8.8
  },
  {
   "name": "odd-ladder/darker",
   "law": "sine",
-  "offset": 62525,
+  "offset": 63013,
   "move": 21.6
  },
  {
   "name": "harm-series/darker",
   "law": "crest",
-  "offset": 63550,
+  "offset": 64046,
   "move": 24.9
  },
  {
   "name": "vowel/formant-up",
   "law": "crest",
-  "offset": 64575,
+  "offset": 65079,
   "move": 8.2
  }
 ]

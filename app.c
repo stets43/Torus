@@ -184,7 +184,7 @@ static void apply_cap(uint32_t which, uint32_t v)
 {
     switch (which) {
     case CAP_PAD: S.cap_pad_voices = (uint8_t)v; break;
-    case CAP_UNI: break;
+    case CAP_UNI: wt_unison = (int)v; break;    /* (TORUS test: the wavetable voice's unison copies) */
     case CAP_NODES: S.cap_nodes = (uint8_t)v; break;
     case CAP_HARM: S.cap_harm = (uint8_t)v; break;    /* engine_update re-derives the matrix */
     case CAP_WSOS: break;
@@ -289,6 +289,9 @@ static uint8_t order[MAX_NODES];
 static int n_order;
 static uint32_t built_seen = 0xFFFFFFFFu;
 static uint32_t builds;
+static int wt_req = 0;                   /* (TORUS test: a table to build in the main loop; -1 none. The first frame
+                                            builds layer 1's again, so its time shows) */
+static uint32_t wt_ms;
 static int8_t key_node[NKEYS];           /* the node each held key plays (its note off goes to the same) */
 static uint32_t latched;                 /* keys held by LATCH (bit k: key k's node still sounding) */
 static int8_t midi_node[128];
@@ -506,7 +509,7 @@ static void settings_defaults(void)
     set.seed = 501u;
     set.style = STYLE_COSMIC;
     set.cap_pad = MAX_VOICES;
-    set.cap_uni = 1;
+    set.cap_uni = 3;                     /* (TORUS test: unison copies, 1..8) */
     set.cap_nodes = GOV_MAX_ACTIVE;
     set.cap_harm = MAX_HARM;
     set.ws_os = 1;
@@ -842,6 +845,7 @@ void app_init(void)
     S.build_defer = 1;
     S.cap_pad_voices = set.cap_pad;
     S.cap_nodes = set.cap_nodes;
+    wt_unison = set.cap_uni >= 1 && set.cap_uni <= 8 ? set.cap_uni : 3;
     S.cap_harm = set.cap_harm;
     S.par_on = set.cpu2 && plat_cpu2_on();
     S.keys_to = set.keys_to;
@@ -1314,7 +1318,7 @@ enum { V_THEME = 1000, V_OCT, V_MIDI_CH, V_MIDI_OUT, V_BT_ON, V_BT_DEV, V_BT_LIN
        V_CAP_NODES, V_WS_OS, V_FB_ST, V_CPU2, V_PEAK, V_STYLE, V_CAP_HARM, V_KEYS,
        V_MX_ROUTE, V_MX_SRC, V_MX_DST, V_MX_DEPTH,
        V_MO_TUNE, V_MO_DRUMS, V_MO_SYNC, V_MO_FLOOR, V_MO_RATE, V_MO_LEVEL, V_MO_CH1, V_MO_CH2, V_MO_CHK, V_MO_CHD,
-       V_MO_KIT1, V_MO_KIT2, V_MO_KIT3, V_MO_KIT4 };
+       V_MO_KIT1, V_MO_KIT2, V_MO_KIT3, V_MO_KIT4, V_WT_TAB, V_WT_MS };
 typedef struct { const char *name; int16_t it[4]; } sub_t;
 #define _ (-1)
 static const sub_t SUB_SCALE[] = {
@@ -1398,8 +1402,8 @@ enum { SS_GENERAL, SS_BT, SS_LOAD, SS_LOAD2, SS_KEYS };
 static const sub_t SUB_SETUP[] = {
     {"General", {V_THEME, V_OCT, V_MIDI_CH, _}},
     {"Bluetooth audio", {V_BT_ON, V_BT_DEV, V_BT_LINK, V_BT_AUTO}},
-    {"Load", {V_CAP_NODES, V_CAP_PAD, V_CAP_HARM, _}},
-    {"Load cuts 2", {V_CPU2, V_PEAK, _, _}},
+    {"Load", {V_CAP_NODES, V_CAP_PAD, V_CAP_HARM, V_CAP_UNI}},
+    {"Load cuts 2", {V_CPU2, V_PEAK, V_WT_TAB, V_WT_MS}},    /* (TORUS test: the table, its build time) */
     {"Keys", {V_KEYS, _, _, _}},
     {"MIDI out", {V_MIDI_OUT, V_MO_TUNE, V_MO_DRUMS, V_MO_SYNC}},           /* (1.0.6) */
     {"MIDI out notes", {V_MO_FLOOR, V_MO_RATE, V_MO_LEVEL, _}},
@@ -1653,12 +1657,12 @@ static void mx_edit(int it, int32_t det)
 static void item_name(int it, char *b, int max)
 {
     static const char *const N[] = {"Color theme", "Key octave", "MIDI channel", "Notes", "Bluetooth",
-                                    "Device", "Connection", "Reconnect at power-on", "Layer 2 voices", "Oscillators a layer",
+                                    "Device", "Connection", "Reconnect at power-on", "Layer 2 voices", "Unison",
                                     "Layer 1 voices", "Fuzz 2x oversampling", "Reverb rate", "Second core",
                                     "Peak", "Style", "Partials", "Keys play", "Route", "Source", "Destination",
                                     "Depth", "Tuning", "Drums", "Knobs and clock", "Note floor", "Notes a second",
                                     "Level", "Layer 1 channel", "Layer 2 channel", "Keys channel", "Drums channel",
-                                    "Kick note", "Snare note", "Hat note", "Tom note"};
+                                    "Kick note", "Snare note", "Hat note", "Tom note", "Wavetable", "Wavetable build"};
     if (it >= V_THEME)
         text_cpy(b, N[it - V_THEME], max);
     else if (it >= 0)
@@ -1738,10 +1742,10 @@ static float item_value(int it, char *b, int max)
     case V_BT_LINK: text_cpy(b, bta_state_text(bta_state()), max); return -1.0f;
     case V_BT_AUTO: text_cpy(b, set.bt_auto ? "On" : "Off", max); return -1.0f;
     case V_CAP_PAD: int_text(set.cap_pad, b); text_cat(b, " of 8"); return (float)set.cap_pad / (float)MAX_VOICES;
-    case V_CAP_UNI: {                       /* the oscillator cap: 0 off, 1 the default (64), else 8 x the value */
-        int c = set.cap_uni == 0 ? 0 : set.cap_uni == 1 ? 64 : 8 * set.cap_uni;
-        if (!c) { text_cpy(b, "No cap", max); return 1.0f; }
-        int_text(c, b); text_cat(b, c == 64 ? " (default)" : ""); return (float)(c - 48) / 56.0f; }
+    case V_CAP_UNI:                         /* (TORUS test: the wavetable voice's unison copies) */
+        int_text(wt_unison, b); text_cat(b, wt_unison == 1 ? " copy" : " copies"); return (float)(wt_unison - 1) / 7.0f;
+    case V_WT_TAB: int_text(wt_table[0] + 1, b); text_cat(b, " "); text_cat(b, wt_name(wt_table[0])); return (float)wt_table[0] / 63.0f;
+    case V_WT_MS: int_text((int32_t)wt_ms, b); text_cat(b, " ms to build"); return -1.0f;
     case V_CAP_NODES: int_text(set.cap_nodes, b); text_cat(b, " of 8"); return (float)set.cap_nodes / (float)MAX_VOICES;
     case V_KEYS: text_cpy(b, PICK(KEYS_N, set.keys_to), max); return -1.0f;
     case V_CAP_HARM: int_text(set.cap_harm, b); text_cat(b, " of 16"); return (float)set.cap_harm / (float)MAX_HARM;
@@ -1938,11 +1942,9 @@ static void edit_item(int it, int32_t det)
         break;
     case V_BT_AUTO: set.bt_auto = d > 0; set_dirty = 1; break;
     case V_CAP_PAD: set_cap(CAP_PAD, clamp(set.cap_pad + 2 * d, 4, MAX_VOICES)); break;
-    case V_CAP_UNI: {
-        int p = set.cap_uni == 0 ? 13 : set.cap_uni == 1 ? 8 : set.cap_uni;   /* 48 .. 96, then no cap */
-        p = clamp(p + d, 6, 13);
-        set_cap(CAP_UNI, p == 13 ? 0 : p);
-        break; }
+    case V_CAP_UNI: set_cap(CAP_UNI, clamp(wt_unison + d, 1, 8)); break;
+    case V_WT_TAB: wt_req = (wt_table[0] + d + 64) % 64; break;
+    case V_WT_MS: break;
     case V_CAP_NODES: set_cap(CAP_NODES, clamp(set.cap_nodes + 2 * d, 4, MAX_VOICES)); break;
     case V_KEYS: set.keys_to = (uint8_t)clamp(set.keys_to + d, 0, 3); cmd(C_KEYS, set.keys_to, 0, 0.0f, 0); set_dirty = 1; break;
     case V_CAP_HARM: set_cap(CAP_HARM, clamp(set.cap_harm + 2 * d, 4, MAX_HARM)); break;
@@ -3191,6 +3193,12 @@ void app_frame(void)
     }
     static uint32_t last_draw, last_bt;
     uint32_t now = plat_ms();
+    if (wt_req >= 0) {                   /* (TORUS test: a wavetable, built here and timed) */
+        uint32_t t0 = plat_ms();
+        wt_build(0, wt_req);
+        wt_ms = plat_ms() - t0;
+        wt_req = -1;
+    }
     if (S.build_req) {                   /* the render is waiting: the rebuild, here */
         synth_build_now(&S);
         builds++;

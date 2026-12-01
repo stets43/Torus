@@ -707,6 +707,20 @@ expect pool_keeps_16 1
 expect pool_keeps_20 1
 expect pool_keeps_25 1
 expect pool_keeps_17 0
+# the colour's knobs: the voices' on Timbre, the hits' on Groove (those a Dry patch moves to Shape are not checked here:
+# the power-on roll is seeded by the clock, so whether this sound is Dry differs run to run)
+expect knobof_195 0
+expect knobof_199 1
+# the matrix names a drum's pattern, rotation and hit colour by its drum
+expect dstname_175 1
+expect dstname_182 1
+expect dstname_202 1
+expect dstname_206 1
+# Depth on Timbre; Clarity on no knob (it switches partials); Balance on Timbre
+expect knobof_207 0
+expect knobof_210 -1
+expect knobof_211 0
+expect knobof_212 0
 # TORUS: a patch saved by MANIFOLD, of any of its formats (1.0.4's MNP9 to 1.0.9's test builds), is not read: its
 # slot loads nothing (the sound as it was) and, after a power cycle, is still Empty (the bank's patches as before)
 expect make9_21 1
@@ -815,22 +829,6 @@ release HOME
 wait 1500
 expect sound_same 1
 expect patches 529
-# the colour's knobs: the voices' on Timbre, the hits' on Groove (on this sound, which is not Dry)
-expect dry 0
-expect knobof_195 0
-expect knobof_198 0
-expect knobof_199 1
-expect knobof_206 1
-# the matrix names a drum's pattern, rotation and hit colour by its drum
-expect dstname_175 1
-expect dstname_182 1
-expect dstname_202 1
-expect dstname_206 1
-# Depth on Timbre; Clarity on no knob (it switches partials); Balance on Timbre
-expect knobof_207 0
-expect knobof_210 -1
-expect knobof_211 0
-expect knobof_212 0
 # the genre styles: PRESET to House (5), Hip-hop (1), Breakbeat (7): each roll puts a trained pattern on the kick, and
 # the drums play
 tap PLAY

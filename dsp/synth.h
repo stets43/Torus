@@ -49,6 +49,8 @@
 static inline __attribute__((always_inline)) void *dsp_far(void *p) { void *volatile q = p; return q; }
 #define DSP_FAR(fn) ((__typeof__(&fn))dsp_far((void *)&fn))
 #endif
+/* TORUS: the wavetable voice in place of the additive one (dsp/wtl.c). The first test build */
+#define TORUS_WT 1
 #ifndef SUB
 #define SUB           64          /* control sub-block, samples (~1.45 ms) */
 #endif
@@ -549,6 +551,14 @@ typedef struct Synth {
     int   tick;
     uint32_t n_rises;          /* rises the generators made (the tests watch it) */
 } Synth;
+#ifdef TORUS_WT
+void wt_init(void);
+void wt_build(int l, int idx);
+const char *wt_name(int idx);
+void wt_layer_render(Synth *s, int l, float *Lo, float *Ro, int n);
+extern int wt_unison, wt_table[NUM_LAYERS];
+extern volatile uint8_t wt_busy[NUM_LAYERS];
+#endif
 
 /* API */
 void synth_init(Synth *s, uint32_t seed);

@@ -36,7 +36,12 @@ def even_steps(make, lo, hi, n=F, fine=200):
 
 def sine_phase(): return np.zeros(H)
 def low_crest(): return np.pi * h * (h - 1) / H        # Newman/Schroeder: a flat envelope
-def fixed_random(seed): return np.random.default_rng(seed).uniform(0, 2 * np.pi, H)
+def fixed_random(seed):
+    """seeded phases, the same LCG the FM-1 runs (dsp/wtl.c): x = x * 1664525 + 1013904223, phase = top 24 bits"""
+    x, out = seed & 0xFFFFFFFF, []
+    for _ in range(H):
+        x = (x * 1664525 + 1013904223) & 0xFFFFFFFF; out.append((x >> 8) / 16777216.0 * 2 * np.pi)
+    return np.array(out)
 
 def peak(centre_h, q, gain_db):
     """a resonance on the harmonic axis (log): what a resonant filter does to a saw"""

@@ -138,8 +138,19 @@ if __name__ == '__main__':
     for i in kept:
         c = cands[i]; q = quantise(c['amps'])
         index.append(dict(name=c['name'], law=c['law'], offset=len(blob), move=round(float(c['move']), 1)))
-        blob += bytes([['sine', 'crest', 'random'].index(c['law'])]) + q.tobytes()
+        fs = np.clip(np.round(-20 * np.log10(c['amps'].max(1) / c['amps'].max()) / .375), 0, 255).astype(np.uint8)
+        blob += bytes([['sine', 'crest', 'random'].index(c['law'])]) + fs.tobytes() + q.tobytes()   # law, 8 frame levels, 8 x 128
         np.stack([dequantise(q, c['amps'].max(1) / c['amps'].max() / 4), np.tile(c['ph'], (F, 1))], 1).astype(np.float32).tofile(f"gen/{len(index) - 1:02d}.keys")
     open('tables.bin', 'wb').write(blob); json.dump(index, open('tables.json', 'w'), indent=1)
+    # the firmware's copy: dsp/wt_lib.h (in the flash)
+    with open('../dsp/wt_lib.h', 'w') as o:
+        o.write('/* TORUS: the wavetable library, made by proto/gen_tables.py (do not edit). A table: its phase law (0 sine,\n'
+                ' * 1 low crest, 2 seeded), its 8 frames\' levels, then 8 frames x 128 harmonics; levels and amplitudes in\n'
+                ' * 3/8 dB steps down (255: none) */\n')
+        o.write(f'#define WT_LIB_N {len(index)}\n#define WT_LIB_SZ {len(blob) // len(index)}\n')
+        o.write('static const char *const WT_LIB_NAME[WT_LIB_N] = {\n' + ''.join(f'    "{e["name"]}",\n' for e in index) + '};\n')
+        o.write('static const unsigned char WT_LIB[WT_LIB_N * WT_LIB_SZ] = {\n')
+        for k in range(0, len(blob), 32): o.write('    ' + ','.join(str(b) for b in blob[k:k + 32]) + ',\n')
+        o.write('};\n')
     print(f"{len(cands)} candidates, kept {len(kept)}; closest pair {md:.1f} dB apart; flash {len(blob)} bytes "
           f"({len(blob) / len(kept):.0f} a table)")
