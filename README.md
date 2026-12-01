@@ -1,0 +1,192 @@
+# MANIFOLD
+
+**Generative just-intonation firmware for the M-VAVE FM-1.** Nothing is sequenced.
+
+![The Perform page](docs/img/manual/perform.png)
+
+MANIFOLD turns the FM-1 into a self-playing instrument. Two layers of moving points wander over a map of a
+just-intonation scale (a Tonnetz: neighbours are fifths, thirds and sevenths), and every note they pass near sounds,
+as loud as the points near it. The rhythm is one continuous function of the bar, the drums ride the synth's own notes,
+and every partial is in tune with its note (its harmonics, and undertones below it). Four performance knobs steer it; the keys play into it.
+
+- **Play it in the browser:** [stets43.github.io/Manifold/emu](https://stets43.github.io/Manifold/emu/), the whole
+  firmware in WebAssembly on a drawn FM-1 (the build is in [`emu/`](emu/)).
+- **Install:** the web installer on the [MANIFOLD site](https://stets43.github.io/Manifold/) (Chrome or Edge), or
+  [`firmware/manifold-1.0.9.fwsc`](firmware/) with fm1-base's `tools/fm1_install.py`.
+- **User guide:** [docs/MANUAL.md](docs/MANUAL.md), also [on the site](https://stets43.github.io/Manifold/manual/).
+  It covers every page and setting, and ends with the mathematics of each generator for developers.
+
+## What is in it
+
+- **47 scales** in just intonation: the harmonic series, handpan and tongue-drum tunings (the 1-3-5-9 hexany, Golden
+  Gate, Celtic minor, Kurd…) and the hexany's kin, pentatonics, modes, over 1–7 octaves (up to 32 notes; the 27 keys
+  as bass, middle and top, spread apart with OCT). Temper moves them continuously to 12-tone equal temperament.
+- **Twelve motions** for the points: Orbit (Lissajous), Ladder, Swarm (Kuramoto), Lorenz, Motif, Drift, Billiard
+  (Sinai), Gravity, Stride, Loops (coprime tape loops), Erode, Chords. **Seventeen envelopes**: Pulse, Swell, Speed,
+  Pass, Height, Hold, Stream, Drums, Strike, Pluck, Piano, Organ, Brass, Bowed, Pad, Reverse, Stream strike. Either layer can move, add to or gate the other instead of playing.
+- **Voices** of 13 exact harmonics and three undertones a note (an octave, two and three below: in tune), shaped by
+  one continuous spectral function (tone, tilt, a formant that fattens or thins, stride, phase law, bloom, detune,
+  width) and **fused** the way the ear hears a voice (the harmonics it would pick out turned down, so they colour the
+  note instead of ringing out of it), with weight (the bass's heft against the treble), odd/even colour, pluck or bow,
+  depth and per-octave clarity. Each layer's **Balance** spreads its loudness evenly over the notes'
+  range, or toward the bass or the middle.
+- **A rhythm without a grid**: a stream of smooth peaks with continuous swing, three-against-four, fineness, rotation
+  and long form; a threshold or a coupled-oscillator engine; four drums that put envelopes and colour on notes the synth
+  already plays, never changing pitch, either linear or playing patterns from a library trained on 678 house, techno,
+  breakbeat, drum'n'bass, hip-hop, funk, Latin and indie patterns.
+- **A 24-route modulation matrix** with six LFOs, the knobs, the generators' own motion and more as sources, and the
+  performance knobs as destinations.
+- **Effects**: fuzz, morphing filter, tempo delay, an 8-line reverb that can be tuned to the scale or frozen, bus
+  compressor, look-ahead limiter.
+- Rolls in eleven styles, locks, undo, 64 patches in four banks with four scenes each, MIDI in and out over USB and
+  Bluetooth (MPE out, in just intonation), Bluetooth audio out to headphones and speakers, and USB audio both ways
+  (record the FM-1 on a computer, or play the computer through it; class compliant, no driver).
+
+## Releases
+
+- **1.0.9** (2026-12-01): **A new voice, fused the way the ear hears.** Harmonics the ear would pick out one by one
+  (the resolved ones, 800 Hz – 8 kHz) are turned down by up to 9 dB, note by note, so they colour the note instead of
+  ringing out of it: high notes and chords no longer turn shrill, the low end comes forward, and nothing costs more to
+  play. **Weight** (Voice → Voice, on Timbre): the treble down 1.5–9 dB an octave over 350 Hz and, toward the far end,
+  the bass up to +9 dB: deep, heavy bass at one end, an even keyboard at the other. **The formant both ways**: Center
+  and Band are now *Formant at* (2 octaves under the note … partial 12) and *Formant* (a cut of up to 18 dB … a lift of
+  up to 9 dB): fatten or thin the bass, or colour the top. Tilt reaches brighter (k^−0.2). **Nine new envelopes**:
+  Strike, Pluck, Piano, Organ, Brass, Bowed, Pad, Reverse and Stream strike, shapes over the same clock as Pulse and
+  Swell that sound no more notes than the envelopes of their kind (no extra CPU); rolls keep each style's mix of
+  characters and pick within each evenly. **Bow**: Pluck now goes both ways; left of the middle the upper partials come
+  in slowly, stay while a note is held and leave as it falls. **Crisp rolls**: three in ten (Ambient and Cosmic about
+  one in seven) give both layers a sharp Contour and a Pluck: quick attacks and short releases on the keys. **Wider
+  scales**: past 4 octaves the scale's 32 notes sit in three registers, the keys' 9 bass, 9 middle and 9 top (and 5
+  more for the motion); **OCT − / OCT +** now spread them apart (the top up to three octaves higher, the middle half
+  as far, the root where it is) instead of shifting the keys (Setup → Key octave still does). **Six new scales**, the
+  1-3-5-9 hexany's kin: Lydian hexad, Harmonic hexatonic, Hexany pentatonic, Hexany major 7, Dorian hexad and Wilson's
+  Hexany 1-3-5-7. **No more knob clicks**: an oscillator that stops fades over a block and Phase glides, so Shape,
+  Space, Timbre, Detune and Phase turn cleanly. **Lighter on the CPU**: Weight never adds oscillators (the floor is
+  measured before its lift), and busy breakbeat and indie patches run lighter than in 1.0.8. **Patches**: every earlier
+  patch loads with its scale, envelopes, Pluck, formant and Octaves kept, but plays through the new voice; a patch saved
+  by 1.0.9 shows as Empty in 1.0.8 and earlier.
+- **1.0.8** (2026-11-26): **Three new styles: Funk, Latin and Indie**, each with its own sound and over a hundred
+  trained drum patterns. Funk covers six eras equally (James Brown, New Orleans second line, P-Funk, go-go,
+  Minneapolis, modern funk and neo-soul); Latin seventeen styles equally (son montuno, salsa, mambo, cha-cha-chá,
+  songo, rumba guaguancó, bembé in 6/8 with triplet swing, samba, bossa nova, baião, partido alto, samba-reggae,
+  reggaeton, merengue, bachata, cumbia, tango and habanera); Indie seven (straight 8ths, motorik, dance-punk,
+  post-punk, garage rock, dream pop and shoegaze, punk). **Every genre has its own sound**: House, Hip-hop, Breakbeat
+  and Machine no longer share Groove's; each rolls its own voices, scales, motions, drive and room. **678 trained
+  patterns** (from 102): House, Hip-hop and Breakbeat over a hundred each too, and a roll keeps its drum parts to one
+  era or sub-style (76–95 % of parts). Wild borrows patterns from all six genres. **The bass stays in the middle**:
+  each partial takes Width's stereo by its own frequency (centred under 110 Hz, as before above 330 Hz), so low notes
+  and the drums on them no longer pan hard. **USB recording fixed**: under MANIFOLD's load its buffer ran dry several
+  times a second (clicks and a gritty, distorted edge); it now holds a block more (5.8 ms later). The manual opens
+  with a quick start and has USB audio corrected to 44.1 kHz. **Patches**: 1.0.5–1.0.7 patches load with exactly the
+  drum patterns they had; a patch saved by 1.0.8 is new to 1.0.7 (shown as Empty there).
+- **1.0.7** (2026-11-23): **Cleaner sound.** The oscillators are exact recursive sines (the magic circle) for the
+  plain partials, the Detune copies, the undertones and the fundamental's Wave, each adding straight into the stereo
+  with its own per-sample level line: the buzz and bit-reduced edge on low notes is gone (oscillator error 70–110 dB
+  under the voices, from 46–59), with the drums' attacks as before. The delay's and the reverb's memories are 16-bit
+  floats instead of 16-bit integers: their rounding falls with the tail instead of a hiss about 71 dB down that rang
+  through every tail, and tails end in silence. **Lighter on the CPU**: a note's Tone weights and each oscillator's
+  step kept until they move, the voice cap in one pass, the matrix's knob paths worked out in line, the output's
+  safety check only when the block's energy calls for it. **Dry patches** now two rolls
+  in five (from a quarter), in every style. The user guide opens with a **quick start** (rolls, the performance knobs,
+  playing it as a synth, just and equal tuning) and documents **USB audio**. Patches move between 1.0.6 and 1.0.7 both
+  ways.
+- **1.0.6** (2026-11-19): **MIDI out** of what MANIFOLD plays, over USB and Bluetooth MIDI, only while something
+  listens: the layers' notes (at most 24 new notes a second a layer), the keys, the drums (a General MIDI kit, or
+  pitched), the knobs as CC 21–24 and the clock; **MPE** puts each note on its own channel at its exact just pitch.
+  Latch and Panic leave no notes hanging. **Dry patches** (a quarter of the rolls): the fuzz, filter, delay and reverb
+  start set to nothing and so are not run (turned up, they work as ever), and the Space knob becomes **Shape**: the
+  drums' envelopes as a kit (the kick and tom bloom, the snare and hat stay tight), the layers' contour, the voices'
+  pluck, width and spin, the duck and the compressor's attack, over a wide range with the drums' loudness held
+  roughly steady (FX → Output → Space knob: Shape or Effects). The drums' levels ride Groove (±4 dB) and the layers'
+  levels Motion (±3 dB, opposite) in every patch. **Drum notes, Follow … Fixed** (on Groove): from the drums riding
+  the motion's notes to a kit at pitches after the 808's (kick 45–76 Hz, tom 90–185, snare 200–320, hat at the top),
+  each with its own spectrum (body, crack, sizzle). The kit sits lower under the kick (snare −8 dB, tom −6, hat −13)
+  and the hats are closed (20–60 ms). Any effect set to do nothing is not run, in every patch. Bluetooth audio: each
+  of a device's audio inputs is asked for SBC in turn (one offering AAC first was refused); a device holding an old
+  pairing is answered "key missing" as the spec has it, and a re-pairing it stops part way is given up after 8 s,
+  the crash report saying why. Patches from 1.0.5 load; 1.0.5 cannot read patches saved by 1.0.6.
+- **1.0.5** (2026-11-18): drum **patterns** beside linear drumming: a library trained on about 100 house, techno,
+  breakbeat, drum'n'bass and hip-hop patterns, played without a grid (swing bends them, Density thins them, fills,
+  ghosts, rotation, polymetric loop lengths, mutes), rolled by a decision tree over the corpus. New styles **House**
+  (replacing Drum circle) and **Hip-hop** (replacing Tongue drum); **Breakbeat** rebuilt (mostly 124–140 BPM, a third
+  drum'n'bass). Wider tempos in every style; Ambient, Cosmic and Wild down to sparse, slow, evolving; a deeper,
+  richer matrix in every roll (no self-feedback routes); Machine modulates its own rhythm. **Keys pull the points**
+  (Layer 1 → Keys): off, a key plays just its note. The keys play both layers by default. **Harder drums**: a hit's
+  Bright and Snap act at full strength however loud the note is (no longer by the hit's share of it), Snap past Wave's
+  top with a length Settle sets, and rolls give the kick's duck more depth. A drum's **Bright** tilts by the octave at the
+  note's energy (brighter, not louder). Each layer's new **Colour** page: **Odd / even** (hollow ↔ even-rich) and
+  **Pluck** (the upper partials fade first after a note rises); at their defaults the sound is as before. Each drum
+  can pluck the note it hits and push its Odd / even; all of it rolled per style and on the Timbre and Groove knobs. **Undertones**: each note has
+  harmonics 1–13 and its undertones an octave, two and three below (in tune), by the new **Depth**; nothing low is
+  cut (nothing under 20 Hz is played). **Clarity** limits how many partials each octave holds across the notes, the
+  low ones fewest, so the bass is deep and the chords stay clear (and it saves CPU). A drum's **Bright** goes both ways: Dark
+  tilts its hit toward the undertones (a kick's or tom's fall, without a pitch sweep), Bright toward the top, at half
+  the old range, the fundamental never more than 6 dB down; on the Timbre knob. Wave's harmonics now sit under Tone. **The reverb** no
+  longer folds its top back into the tail (a 9 kHz input low-pass), its Damp really darkens the tail (now on the Space
+  knob, rolled darker), and its tails decay as set (their 16-bit lines were truncated, which cut them short). **Reverb Size** moves without clicks (turned or modulated). Each layer's **Balance** (Layer → Notes): the motions
+  visit some notes more than others, and a table trained per motion divides that out (Balanced: every note of the
+  range about equally), or leans it toward the bass (Dark) or the middle (Bright); rolled per style, on the Timbre knob.
+  The bass voicing rule is retired. Rolls span **4–6 octaves** (six most often, where the scale's notes allow). Older patches load with the
+  patterns off; 1.0.4 cannot read patches saved by 1.0.5.
+- **1.0.4** (2026-11-13): 64 patch slots in four banks (A–D) of 16. A tap on SAVE shows the Patches page (the
+  banks, the active bank's slots); SAVE + key and HOME + key use the active bank; the settings are kept with
+  SAVE + OCT+ or K4 on that page, no longer with a SAVE tap. 1.0's 16 slots become bank A. After 1.0.4, do not go
+  back to an earlier version (it would miss some patches and the Bluetooth speakers).
+- **1.0.3** (2026-11-12): FM-1s with the newer UC25HQ80 flash (JEDEC `B36014`, units sold since autumn 2026) are
+  recognised alongside the Puya P25Q80 (`856014`). Before, those units kept nothing between power-ons (patches,
+  settings, Bluetooth devices). Nothing else changed.
+- **1.0.2** (2026-11-12): Bluetooth audio to speakers that set up the stream themselves after pairing (1.0 refused
+  them); the set-up's steps on the crash report's log; the SBC encoder set up from each connection's agreement.
+  The sound engine is unchanged.
+- **1.0** (2026-11-10): first release.
+
+## Building
+
+MANIFOLD is an app on [fm1-base](https://github.com/charlesvestal/fm1-base). It needs a few changes to fm1-base
+(a larger RAM code window, and the battery read in the key scan's pot slot); they are in [`patches/`](patches/).
+
+```
+git clone --recursive https://github.com/charlesvestal/fm1-base
+cd fm1-base
+git checkout 2d8ed74 && (cd bsp && git checkout 773b0b9)
+git apply ../Manifold/patches/fm1-base.patch
+(cd bsp && git apply ../../Manifold/patches/felucca-bsp.patch)
+
+python3 tools/build.py ../Manifold --host              # the host simulator (any Linux or macOS)
+../Manifold/build/host/manifold_host ../Manifold/tests/basic.txt ../Manifold/build/host
+
+tools/get_toolchain.sh                                     # JieLi's clang for the FM-1
+export JIELI_TOOLCHAIN=~/.jieli/toolchain AC79_SDK=/path/to/fw-AC79_AIoT_SDK
+python3 tools/build.py ../Manifold --release 1.0.9     # -> build/manifold-1.0.9.fwsc
+```
+
+The device build needs three files from JieLi's AC79 SDK V1.2.1 (`cpu/wl82/tools/uboot.boot`, `cfg_tool.bin`,
+`cfg/eq_cfg_hw.bin`; Apache-2.0), checked by SHA-256. `tests/basic.txt` runs 281 checks in the simulator and
+`tests/midi.txt` MIDI out's (`tools/midi_check.py` checks its log: every note-on its note-off, the rate cap);
+`tests/screens.txt` and `tests/guide.txt` make the screenshots. `tools/site.py` builds the website (the front page in
+`site/`, the manual, fm1-base's web installer and the firmware).
+
+## Layout
+
+```
+app.c, app.h, fm1.toml    the app: pages, performance keys, scenes, patches, MIDI, Bluetooth audio
+midi_out.h                MIDI out: the layers' notes, keys, drums, knobs, clock; Standard and MPE
+dsp/gen.c                 the twelve motions, the eight envelopes, routes, keys, the drive
+dsp/rhythm.c              the stream, events, drum choice, the Lock engine
+dsp/drums.c               drum triggers, envelopes and character, on the synth's voices
+dsp/voice.c               the oscillator banks and their spectral function
+dsp/engine.c, scales.c    the surfaces, the Tonnetz layout, tuning, the scale library
+dsp/mod.c                 LFOs, the matrix, the knobs' paths
+dsp/fx.c                  effects; dsp/params.c parameters, rolls, styles; dsp/synth.c the top level
+docs/MANUAL.md            the user guide;  site/  the website's front page
+firmware/                 the release and the licence texts that ship with it
+emu/                      the firmware compiled for the browser (tools/emcc-zig: no Emscripten needed)
+```
+
+## Licence
+
+MANIFOLD is [MPL-2.0](LICENSE). It is built on fm1-base by Charles Vestal (MPL-2.0), which carries code by Leo
+Kuroshita (Felucca), Chris Farrell and others (see fm1-base's LICENSING.md). The firmware uses fm1-base's own Bluetooth
+stack, which includes Apache-2.0 and BSD-2-Clause code: their texts are in [`firmware/`](firmware/). The screen font is
+Barlow Semi Condensed (SIL OFL 1.1). M-VAVE and FM-1 are trademarks of their owners; this project is not affiliated
+with M-VAVE.

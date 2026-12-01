@@ -1,0 +1,1060 @@
+diff --git a/bt/br/bt_acl.c b/bt/br/bt_acl.c
+index fbfa06c..2115799 100644
+--- a/bt/br/bt_acl.c
++++ b/bt/br/bt_acl.c
+@@ -32,9 +32,11 @@ static struct {
+     uint32_t rxn, rxneed;                          /* bytes of the frame so far, its whole length */
+     struct ba_ch ch[BA_NCH];
+     uint8_t stage, id, label, cont[17], contn, acp, conf[4];
++    uint8_t sinks[8], nsink, sink_i;               /* the device's free audio sinks (DISCOVER), the one asked now */
+     uint32_t t0;                                   /* fm1_ms: the set-up's start (BA_SETUP_MS: given up) */
+     uint32_t sdps_ms;                              /* fm1_ms: the device's last SDP request to us */
+     uint32_t auth_ms;                              /* fm1_ms: our authentication done, the device's awaited (BA_AUTH_WAIT_MS) */
++    uint32_t dh_ms;                                /* fm1_ms: the device's pairing at its last check (BA_DHCHECK_MS) */
+     uint8_t avc_label;                             /* our AVCTP transaction label (4 bits) */
+     uint8_t fresh;                                 /* this link paired afresh: our search, then let go and connect again
+                                                     * with the key (dedicated bonding, as BlueZ) */
+@@ -44,6 +46,11 @@ static struct {
+     uint8_t paused;                                /* the stream suspended: the FM-1's own output plays (SHIFT + the
+                                                     * volume knob, bt_audio.c bta_output) */
+     uint16_t tid, avdtp_psm;
++    struct bv_sep sep;                             /* our stream end-point, as the device's acceptor (bv_acp) */
++    uint8_t dev_cmd;                               /* the device has sent AVDTP commands: it drives the set-up, our own
++                                                    * commands' rejects end nothing (crossed: both sides at once) */
++    uint8_t streamed;                              /* the stream has started on this link: no BA_SETUP_MS after */
++    uint8_t sbc_new;                               /* the stream (re)started: the encoder set up from ba.conf */
+     uint8_t sdp[BA_SDPMAX];
+     uint32_t sdpn;
+ } ba BA_ATTR;
+@@ -66,6 +73,13 @@ static void ba_reset(void)
+     ba.fresh = 0;
+     ba.rejoin = 0;
+     ba.auth_ms = 0;
++    ba.dh_ms = 0;
++    ba.nsink = ba.sink_i = 0;
++    ba.dev_cmd = 0;
++    ba.streamed = 0;
++    ba.sbc_new = 0;
++    for (i = 0; i < sizeof ba.sep; i++)
++        ((uint8_t *)&ba.sep)[i] = 0;
+     for (i = 0; i < BA_NCH; i++)
+         ba.ch[i].state = 0;
+ }
+@@ -140,7 +154,8 @@ static void ba_sdp_report(void)
+     con_puts(ok ? " bytes, well formed" : " bytes, NOT well formed");
+     bti_kv(", records ", in.records);
+     con_puts("\r\n");
+-    ba.avdtp_psm = 0;
++    if (!ba.ch[BA_CH_SIG].state)
++        ba.avdtp_psm = 0;                          /* (else the device opened it: its PSM kept) */
+     if (ok && in.records) {
+         con_puts("btpage: SDP A2DP sink: class 0x110B ");
+         con_puts(in.has_class ? "yes" : "no");
+@@ -162,7 +177,8 @@ static void ba_sdp_report(void)
+         if (in.has_class && in.proto_uuid == 0x0019u && in.psm)
+             ba.avdtp_psm = in.psm;
+     }
+-    ba.stage = BA_SDP_DONE;
++    if (ba.stage <= BA_SDP)
++        ba.stage = BA_SDP_DONE;                    /* (not when the device has taken the set-up further meanwhile) */
+     {                                              /* our search over: the channel closed, as BlueZ does. The AirPods
+                                                     * opened theirs to us 1.8 s after a Raspberry Pi closed its own
+                                                     * (2026-10-20); the response comes for no channel of ours */
+@@ -209,15 +225,50 @@ static void ba_av_cmd(uint32_t sig, const uint8_t *par, uint32_t n)
+     ba_line("AVDTP command (signal, label)", sig, ba.label);
+ }
+ 
+-static void ba_av_reject(uint32_t label, uint32_t sig)   /* the device's command: rejected (BAD_STATE 0x31) */
++static void ba_ready(void)                        /* the stream started (by our START or the device's) */
+ {
+-    uint8_t f[8];
+-    f[0] = 3, f[1] = 0;
+-    f[2] = (uint8_t)ba.ch[BA_CH_SIG].dcid, f[3] = (uint8_t)(ba.ch[BA_CH_SIG].dcid >> 8);
+-    f[4] = (uint8_t)(label << 4 | BV_REJECT);
+-    f[5] = (uint8_t)sig;
+-    f[6] = 0x31;
+-    ba_send(f, 7);
++    con_puts("btpage: AVDTP STREAM OPEN (signalling and media channels up, stream started)\r\n");
++    ba.stage = BA_AV_READY;
++    ba.paused = 0;                                 /* (a START after a SUSPEND: Bluetooth again) */
++    ba.streamed = 1;
++    ba.sbc_new = 1;
++    ba.sep.started = 1;
++}
++
++/* the device's command: answered as the acceptor (bt_avdtp.c bv_acp). Sinks that take the initiative (DISCOVER,
++ * SET_CONFIGURATION, OPEN, then their media channel and START) were refused every time (the FM-1, 2026-11: "AVDTP
++ * command from the device (signal, label): rejected 1 1", then nothing) */
++static void ba_av_dev(const uint8_t *p, uint32_t n, uint32_t sig)
++{
++    uint8_t f[4 + 16];
++    uint32_t ev, k, i;
++    ba.dev_cmd = 1;
++    ba.sep.media = ba.ch[BA_CH_MEDIA].state == 3u;
++    k = bv_acp(p, n, &ba.sep, f + 4, &ev);
++    ba_line("AVDTP command from the device (signal, answer: 2 accepted, 3 rejected)", sig, k ? f[4] & 3u : 0);
++    if (k) {
++        f[0] = (uint8_t)k, f[1] = 0;
++        f[2] = (uint8_t)ba.ch[BA_CH_SIG].dcid, f[3] = (uint8_t)(ba.ch[BA_CH_SIG].dcid >> 8);
++        ba_send(f, 4u + k);
++    }
++    if (ev == BV_EV_CONF) {
++        for (i = 0; i < 4u; i++)
++            ba.conf[i] = ba.sep.conf[i];
++        ba.acp = ba.sep.peer;
++        ba_line("AVDTP the device's SBC configuration (freq|mode block|sub|alloc, bitpool min|max)",
++                ba.conf[0] << 8 | ba.conf[1], ba.conf[2] << 8 | ba.conf[3]);
++        ba.stage = BA_AV_OPEN;                     /* (its OPEN awaited) */
++    } else if (ev == BV_EV_OPEN) {
++        ba.stage = BA_AV_MEDIA;                    /* (its media channel awaited: ba_sig_in) */
++    } else if (ev == BV_EV_START) {
++        ba_ready();
++    } else if (ev == BV_EV_SUSPEND) {
++        if (ba.stage == BA_AV_READY)
++            ba.stage = BA_AV_START;                /* (nothing sent until its START) */
++    } else if (ev == BV_EV_CLOSE) {
++        if (ba.stage != BA_FAILED)
++            ba.stage = BA_AV_DISC;                 /* (configured again by it, or let go) */
++    }
+ }
+ 
+ static void ba_av_in(const uint8_t *p, uint32_t n)
+@@ -229,18 +280,27 @@ static void ba_av_in(const uint8_t *p, uint32_t n)
+         return;
+     }
+     if (msg == BV_CMD) {
+-        ba_line("AVDTP command from the device (signal, label): rejected", sig, label);
+-        ba_av_reject(label, sig);
++        ba_av_dev(p, n, sig);
+         return;
+     }
+     if (msg != BV_ACCEPT) {
+-        ba_line("AVDTP rejected (signal, error)", sig, n > 2u ? p[2] : 0);
+-        ba.stage = BA_FAILED;
++        ba_line("AVDTP rejected (signal, error)", sig, n > 2u ? p[n - 1u] : 0);
++        if (ba.dev_cmd)
++            con_puts("btpage: ... the device drives the set-up: ours left to it\r\n");
++        else
++            ba.stage = BA_FAILED;
+         return;
+     }
++    if (ba.sep.by_dev && (sig == BV_DISCOVER || sig == BV_GET_CAPS || sig == BV_SET_CONF || sig == BV_OPEN)) {
++        ba_line("AVDTP accepted, the device's set-up kept instead (signal, label)", sig, label);
++        return;                                    /* (ours crossed its own: its configuration stands) */
++    }
+     if (sig == BV_DISCOVER) {
+-        ba.acp = (uint8_t)bv_pick_sink(p, n);
+-        ba_line("AVDTP DISCOVER accepted (endpoints, the free audio sink's SEID)", (n - 2u) / 2u, ba.acp);
++        ba.nsink = (uint8_t)bv_sinks(p, n, ba.sinks, sizeof ba.sinks);
++        ba.sink_i = 0;
++        ba.acp = ba.nsink ? ba.sinks[0] : 0;
++        ba_line("AVDTP DISCOVER accepted (endpoints, free audio sinks)", (n - 2u) / 2u, ba.nsink);
++        ba_line("AVDTP asking the audio sink (SEID, 0)", ba.acp, 0);
+         if (!ba.acp)
+             return;
+         par[0] = (uint8_t)(ba.acp << 2);
+@@ -248,7 +308,19 @@ static void ba_av_in(const uint8_t *p, uint32_t n)
+         ba.stage = BA_AV_CAPS;
+     } else if (sig == BV_GET_CAPS) {
+         if (!bv_caps_sbc(p, n, cap) || !bv_sbc_choose(cap, ba.conf)) {
+-            ba_line("AVDTP GET_CAPABILITIES: no SBC we can use (bytes, 0)", n, 0);
++            int codec = bv_caps_codec(p, n);
++            ba_line("AVDTP GET_CAPABILITIES: no SBC we can use (SEID, codec: 0 SBC, 2 AAC, 255 vendor)", ba.acp,
++                    codec < 0 ? 0xFFFFu : (uint32_t)codec);
++            if (codec == 0)                        /* (SBC, but none of its settings ours: what it offered) */
++                ba_line("... its SBC (freq|mode block|sub|alloc, bitpool min|max)", cap[0] << 8 | cap[1],
++                        cap[2] << 8 | cap[3]);
++            if (++ba.sink_i < ba.nsink) {          /* the next sink: SBC may be there (MANIFOLD 1.0.6) */
++                ba.acp = ba.sinks[ba.sink_i];
++                ba_line("AVDTP asking the next audio sink (SEID, 0)", ba.acp, 0);
++                par[0] = (uint8_t)(ba.acp << 2);
++                ba_av_cmd(BV_GET_CAPS, par, 1);
++                return;
++            }
+             ba.stage = BA_FAILED;
+             return;
+         }
+@@ -259,17 +331,19 @@ static void ba_av_in(const uint8_t *p, uint32_t n)
+                 ba.conf[0] << 8 | ba.conf[1], ba.conf[2] << 8 | ba.conf[3]);
+         ba.stage = BA_AV_CONF;
+     } else if (sig == BV_SET_CONF) {
++        ba.sep.used = 1;                           /* (ours: the device's own SET_CONFIGURATION now "in use") */
++        for (cap[0] = 0; cap[0] < 4u; cap[0]++)
++            ba.sep.conf[cap[0]] = ba.conf[cap[0]];
+         par[0] = (uint8_t)(ba.acp << 2);
+         ba_av_cmd(BV_OPEN, par, 1);
+         ba.stage = BA_AV_OPEN;
+     } else if (sig == BV_OPEN) {
+         con_puts("btpage: AVDTP OPEN accepted: opening the media channel\r\n");
++        ba.sep.opened = 1;
+         ba_open(BA_CH_MEDIA, ba.avdtp_psm);
+         ba.stage = BA_AV_MEDIA;
+     } else if (sig == BV_START) {
+-        con_puts("btpage: AVDTP STREAM OPEN (signalling and media channels up, stream started)\r\n");
+-        ba.stage = BA_AV_READY;
+-        ba.paused = 0;                             /* (a START after a SUSPEND: Bluetooth again) */
++        ba_ready();
+     } else {
+         ba_line("AVDTP accepted (signal, label)", sig, label);
+     }
+@@ -288,8 +362,11 @@ static void ba_chan_open(uint32_t c)               /* both configurations done *
+         ba.stage = BA_SDP;
+         ba_sdp_ask();
+     } else if (c == BA_CH_SIG) {
++        if (ba.dev_cmd)
++            return;                                /* (the device already at it) */
+         ba_av_cmd(BV_DISCOVER, 0, 0);
+-        ba.stage = BA_AV_DISC;
++        if (ba.stage < BA_AV_DISC)
++            ba.stage = BA_AV_DISC;
+     } else {
+         uint8_t par[1];
+         con_puts("btpage: AVDTP media channel open: sending START\r\n");
+@@ -379,10 +456,12 @@ int bt_audio_feed(const int32_t *q15_pcm, uint32_t n)   /* 1: it streams (audio.
+         ba_qavg = (bp_mq.w - bp_mq.r) << 8;        /* (the mean from the depth now) */
+     ba_live = 1;
+     ba_qavg += ((int32_t)((bp_mq.w - bp_mq.r) << 8) - (int32_t)ba_qavg) >> 9;
+-    if (!ba_sbc_init_done) {
++    if (!ba_sbc_init_done || ba.sbc_new) {         /* (each stream from its own configuration: a second link's
++                                                    * bitpool was the first's) */
+         uint8_t bp_max = ba.conf[3] < BA_BITPOOL ? ba.conf[3] : (uint8_t)BA_BITPOOL;   /* (the agreed range) */
+-        bt_sbc_init(&ba_sbc, 44100, bp_max < ba.conf[2] ? ba.conf[2] : bp_max, 1);
++        bt_sbc_init(&ba_sbc, 44100, bp_max < ba.conf[2] ? ba.conf[2] : bp_max, (ba.conf[0] & 0x0Fu) != 0x02u);
+         ba_sbc_init_done = 1;
++        ba.sbc_new = 0;
+     }
+     for (i = 0; i < n; i++) {
+         int32_t l = q15_pcm[2u * i];
+@@ -502,6 +581,13 @@ static void ba_sig_in(const uint8_t *p, uint32_t n)   /* one or more signalling
+             ba_accept(BA_CH_SDPS, id, d, f, "accepted, our SDP server");
+         } else if (code == BL_CONN_REQ && len >= 4u && ba_le16(d) == BL_PSM_AVCTP && !ba.ch[BA_CH_AVC].state) {
+             ba_accept(BA_CH_AVC, id, d, f, "accepted, AVRCP (its control channel: our volume goes there)");
++        } else if (code == BL_CONN_REQ && len >= 4u && ba_le16(d) == 0x0019u && ba.sep.opened &&
++                   !ba.ch[BA_CH_MEDIA].state) {
++            ba_accept(BA_CH_MEDIA, id, d, f, "accepted, AVDTP media (after OPEN)");
++        } else if (code == BL_CONN_REQ && len >= 4u && ba_le16(d) == 0x0019u && !ba.ch[BA_CH_SIG].state) {
++            ba_accept(BA_CH_SIG, id, d, f, "accepted, AVDTP signalling (the device's)");
++            if (!ba.avdtp_psm)
++                ba.avdtp_psm = 0x0019u;
+         } else if (code == BL_CONN_REQ && len >= 4u) {
+             ba_line("L2CAP connection request from the device (PSM, its CID): refused", ba_le16(d), ba_le16(d + 2));
+             ba_send(f, bl_conn_rsp(f, id, 0, ba_le16(d + 2), 2u));
+@@ -583,6 +669,10 @@ static void ba_in(const struct bti_rx *r)          /* an ACL fragment: LLID 2 st
+ #define BA_AUTH_WAIT_MS 1000u                      /* the device's authentication of us awaited this long before the
+                                                     * encryption (bt_ssp.c: the AirPods do one, not every device may) */
+ #define BA_SETUP_MS 20000u                         /* the link up to the stream started: else given up, said */
++#define BA_DHCHECK_MS 8000u                        /* the device's pairing stopped before its last check this long:
++                                                    * given up (MANIFOLD 1.0.6: devices holding an old pairing with the
++                                                    * FM-1 paired afresh to there and waited, for their user or for
++                                                    * nothing) */
+ /* the main loop: SDP once LMP is set up; then the pairing and the encryption, ours to start unless the device started
+  * them (the FM-1, 2026-10-20: the WH-1000XM4 answered the AVDTP channel "pending: authentication", then "security
+  * block"); then AVDTP */
+@@ -598,7 +688,21 @@ static void ba_poll(void)
+             btp_i_encrypt(&bp_ssp);
+         }
+     }
+-    if (ba.stage < BA_AV_READY && ba.stage != BA_FAILED && fm1_ms - bp.conn_ms >= BA_SETUP_MS) {   /* (first, from the link
++    if (!bp_ssp.init && bp_ssp.st == BTP_DHCHECK && ba.stage < BA_AV_READY && ba.stage != BA_FAILED) {
++        if (!ba.dh_ms)
++            ba.dh_ms = fm1_ms | 1u;
++        else if (fm1_ms - ba.dh_ms >= BA_DHCHECK_MS) {
++            ba_line(bp_ssp.stale ? "the device remembers an old pairing with the FM-1 and stopped re-pairing: remove the"
++                                   " FM-1 from its paired devices (or reset it), then connect again (s, stale)"
++                                 : "the device stopped before the pairing's last check (s, stale)",
++                    BA_DHCHECK_MS / 1000u, bp_ssp.stale);
++            ba.stage = BA_FAILED;
++            ba.gave_up = 1;
++            bp_leave();
++            return;
++        }
++    }
++    if (ba.stage < BA_AV_READY && ba.stage != BA_FAILED && !ba.streamed && fm1_ms - bp.conn_ms >= BA_SETUP_MS) {   /* (first, from the link
+                                                     * up, whatever the step: a pairing that never ends returns below each
+                                                     * pass. 2026-10-20: SETTING UP for minutes; the device a Mac, "L..O",
+                                                     * whose user was asked to confirm the pairing) */
+@@ -659,14 +763,14 @@ static void ba_poll(void)
+         ba.stage = BA_SDP;
+         ba.t0 = fm1_ms;
+         ba_open(BA_CH_SDP, BL_PSM_SDP);
+-    } else if (ba.stage == BA_SDP_DONE && ba.avdtp_psm && ba.fresh) {
++    } else if (ba.stage == BA_SDP_DONE && ba.avdtp_psm && ba.fresh && !ba.ch[BA_CH_SIG].state) {
+         /* paired on this link: let go and connect again with the key, as a Raspberry Pi did (BlueZ "pair", then
+          * "connect"): the AirPods gave it the audio channel on the second link; on the first, ours stayed "pending" */
+         con_puts("btpage: paired: letting go, connecting again with the key (as BlueZ)\r\n");
+         ba.fresh = 0;
+         ba.rejoin = 1;                             /* (nothing more on this link; the screen pages again: op_bt.c) */
+         bp_leave();
+-    } else if (ba.stage == BA_SDP_DONE && ba.avdtp_psm && !ba.rejoin) {
++    } else if (ba.stage == BA_SDP_DONE && ba.avdtp_psm && !ba.rejoin && !ba.ch[BA_CH_SIG].state) {
+         /* at once, as an Android phone does (developer.apple.com/forums/thread/816622): the AirPods ask their SDP
+          * questions after our request, then answer it. Waiting for them instead, they hung up the idle link after
+          * ~3 s (0x13, twice, 2026-10-20) */
+diff --git a/bt/br/bt_avdtp.c b/bt/br/bt_avdtp.c
+index 8ff9fef..a723ef5 100644
+--- a/bt/br/bt_avdtp.c
++++ b/bt/br/bt_avdtp.c
+@@ -33,6 +33,35 @@ uint32_t bv_pick_sink(const uint8_t *p, uint32_t n)
+     return 0;
+ }
+ 
++/* every free audio sink, in the device's order (MANIFOLD 1.0.6: a sink offering AAC or a vendor codec first, SBC on
++   another, refused the stream when only the first was asked) -> how many */
++uint32_t bv_sinks(const uint8_t *p, uint32_t n, uint8_t *out, uint32_t max)
++{
++    uint32_t at, k = 0;
++    for (at = 2; at + 1u < n && k < max; at += 2) {
++        uint32_t seid = p[at] >> 2, inuse = (p[at] >> 1) & 1u, media = p[at + 1] >> 4, tsep = (p[at + 1] >> 3) & 1u;
++        if (!inuse && media == 0 && tsep == 1u && seid)
++            out[k++] = (uint8_t)seid;
++    }
++    return k;
++}
++
++/* the codec an endpoint's capabilities name (its media codec category): its type (0 SBC, 1 MPEG-1,2, 2 AAC, 0xFF a
++   vendor's), -1 none */
++int bv_caps_codec(const uint8_t *p, uint32_t n)
++{
++    uint32_t at = 2;
++    while (at + 2u <= n) {
++        uint32_t cat = p[at], losc = p[at + 1];
++        if (at + 2u + losc > n)
++            return -1;
++        if (cat == 7u && losc >= 2u)
++            return p[at + 3];
++        at += 2u + losc;
++    }
++    return -1;
++}
++
+ int bv_caps_sbc(const uint8_t *p, uint32_t n, uint8_t sbc[4])
+ {
+     uint32_t at = 2, i;
+@@ -78,3 +107,122 @@ uint32_t bv_setconf_par(uint8_t *out, uint32_t acp, uint32_t intseid, const uint
+         out[k++] = conf[i];
+     return k;
+ }
++
++/* ---- the acceptor */
++static const uint8_t BV_SEP_CAPS[10] = {1, 0, 7, 6, 0x00, 0x00, 0x21, 0x15, 2, 53};   /* media transport; SBC: 44.1 kHz
++                                                    * joint stereo; 16 blocks, 8 subbands, loudness; bitpool 2..53 */
++#define BV_E_BAD_ACP_SEID 0x12u
++#define BV_E_SEP_IN_USE 0x13u
++#define BV_E_NOT_SUPPORTED 0x19u
++#define BV_E_UNSUPPORTED_CONF 0x29u
++#define BV_E_BAD_STATE 0x31u
++
++static uint32_t bv_ans(uint8_t *out, uint32_t label, uint32_t msg, uint32_t sig, const uint8_t *par, uint32_t n)
++{
++    uint32_t i;
++    out[0] = (uint8_t)((label & 15u) << 4 | msg);
++    out[1] = (uint8_t)(sig & 0x3Fu);
++    for (i = 0; i < n && i < 14u; i++)
++        out[2 + i] = par[i];
++    return 2u + i;
++}
++/* a reject: the error, after the service category (SET_CONFIGURATION, RECONFIGURE) or the SEID (START, SUSPEND) */
++static uint32_t bv_rej(uint8_t *out, uint32_t label, uint32_t sig, int pre, uint32_t err)
++{
++    uint8_t par[2];
++    uint32_t k = 0;
++    if (pre >= 0)
++        par[k++] = (uint8_t)pre;
++    par[k++] = (uint8_t)err;
++    return bv_ans(out, label, BV_REJECT, sig, par, k);
++}
++
++uint32_t bv_acp(const uint8_t *p, uint32_t n, struct bv_sep *s, uint8_t *out, uint32_t *ev)
++{
++    uint32_t label, msg, sig, seid, i;
++    uint8_t par[10], sbc[4];
++    *ev = BV_EV_NONE;
++    if (!bv_hdr(p, n, &label, &msg, &sig) || msg != BV_CMD)
++        return 0;
++    seid = n > 2u ? (uint32_t)p[2] >> 2 : 0u;
++    switch (sig) {
++    case BV_DISCOVER:                              /* our end-point: SEID, in use; audio, a source */
++        par[0] = (uint8_t)(BV_SEID << 2 | (s->used ? 2u : 0u));
++        par[1] = 0x00;
++        return bv_ans(out, label, BV_ACCEPT, sig, par, 2);
++    case BV_GET_CAPS:
++    case BV_GET_ALL_CAPS:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_ACP_SEID);
++        return bv_ans(out, label, BV_ACCEPT, sig, BV_SEP_CAPS, sizeof BV_SEP_CAPS);
++    case BV_SET_CONF:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, 0, BV_E_BAD_ACP_SEID);
++        if (s->used)
++            return bv_rej(out, label, sig, 0, BV_E_SEP_IN_USE);
++        if (n < 4u || !bv_caps_sbc(p + 2, n - 2u, sbc))
++            return bv_rej(out, label, sig, 7, BV_E_UNSUPPORTED_CONF);
++        if ((sbc[0] & 0xF0u) != 0x20u || (sbc[0] & 0x0Fu) != 0x01u || (sbc[1] & 0xF0u) != 0x10u ||
++            (sbc[1] & 0x0Cu) != 0x04u || (sbc[1] & 0x03u) != 0x01u || sbc[2] < 2u || sbc[2] > sbc[3])
++            return bv_rej(out, label, sig, 7, BV_E_UNSUPPORTED_CONF);   /* (what the encoder cannot make) */
++        for (i = 0; i < 4u; i++)
++            s->conf[i] = sbc[i];
++        s->peer = (uint8_t)(p[3] >> 2);
++        s->used = s->by_dev = 1;
++        s->opened = s->started = 0;
++        *ev = BV_EV_CONF;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_GET_CONF:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_ACP_SEID);
++        if (!s->used)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_STATE);
++        for (i = 0; i < 6u; i++)
++            par[i] = BV_SEP_CAPS[i];
++        for (i = 0; i < 4u; i++)
++            par[6 + i] = s->conf[i];
++        return bv_ans(out, label, BV_ACCEPT, sig, par, 10);
++    case BV_OPEN:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_ACP_SEID);
++        if (!s->used || s->opened)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_STATE);
++        s->opened = 1;
++        *ev = BV_EV_OPEN;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_START:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, (int)(seid << 2), BV_E_BAD_ACP_SEID);
++        if (!s->used || !s->media)
++            return bv_rej(out, label, sig, (int)(seid << 2), BV_E_BAD_STATE);
++        s->started = 1;
++        *ev = BV_EV_START;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_SUSPEND:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, (int)(seid << 2), BV_E_BAD_ACP_SEID);
++        if (!s->started)
++            return bv_rej(out, label, sig, (int)(seid << 2), BV_E_BAD_STATE);
++        s->started = 0;
++        *ev = BV_EV_SUSPEND;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_CLOSE:
++        if (seid != BV_SEID)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_ACP_SEID);
++        if (!s->used)
++            return bv_rej(out, label, sig, -1, BV_E_BAD_STATE);
++        s->used = s->by_dev = s->opened = s->started = 0;
++        *ev = BV_EV_CLOSE;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_ABORT:                                 /* (never rejected: AVDTP 1.3 §8.16) */
++        s->used = s->by_dev = s->opened = s->started = 0;
++        *ev = BV_EV_CLOSE;
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_DELAY:                                 /* its delay report: taken */
++        return bv_ans(out, label, BV_ACCEPT, sig, 0, 0);
++    case BV_RECONF:
++        return bv_rej(out, label, sig, 7, BV_E_NOT_SUPPORTED);
++    default:                                       /* SECURITY_CONTROL and what we do not know */
++        return bv_rej(out, label, sig, -1, BV_E_NOT_SUPPORTED);
++    }
++}
+diff --git a/bt/br/bt_avdtp.h b/bt/br/bt_avdtp.h
+index 15b8c07..e280e3a 100644
+--- a/bt/br/bt_avdtp.h
++++ b/bt/br/bt_avdtp.h
+@@ -6,7 +6,8 @@
+ #define BT_AVDTP_H
+ #include <stdint.h>
+ 
+-enum { BV_DISCOVER = 1, BV_GET_CAPS = 2, BV_SET_CONF = 3, BV_OPEN = 6, BV_START = 7, BV_CLOSE = 8, BV_SUSPEND = 9 };
++enum { BV_DISCOVER = 1, BV_GET_CAPS = 2, BV_SET_CONF = 3, BV_GET_CONF = 4, BV_RECONF = 5, BV_OPEN = 6, BV_START = 7,
++       BV_CLOSE = 8, BV_SUSPEND = 9, BV_ABORT = 10, BV_SECURITY = 11, BV_GET_ALL_CAPS = 12, BV_DELAY = 13 };
+ enum { BV_CMD = 0, BV_ACCEPT = 2, BV_REJECT = 3 };
+ 
+ /* a single-packet command: label 0-15, signal id, parameters -> its length in out */
+@@ -17,10 +18,31 @@ int bv_hdr(const uint8_t *p, uint32_t n, uint32_t *label, uint32_t *msg, uint32_
+ uint32_t bv_pick_sink(const uint8_t *p, uint32_t n);
+ /* the SBC codec information (4 bytes) in a GET_CAPABILITIES answer -> 1 found */
+ int bv_caps_sbc(const uint8_t *p, uint32_t n, uint8_t sbc[4]);
++uint32_t bv_sinks(const uint8_t *p, uint32_t n, uint8_t *out, uint32_t max);   /* every free audio sink's SEID */
++int bv_caps_codec(const uint8_t *p, uint32_t n);                               /* the codec type named, -1 none */
+ /* our SBC configuration from the sink's capabilities: 44.1 kHz else 48, joint stereo else stereo, 16 blocks, 8
+  * subbands, loudness, bitpool min..min(max, 53) -> 1 when a choice exists */
+ int bv_sbc_choose(const uint8_t cap[4], uint8_t conf[4]);
+ /* SET_CONFIGURATION's parameters (ACP SEID, INT SEID, media transport, SBC codec) -> their length */
+ uint32_t bv_setconf_par(uint8_t *out, uint32_t acp, uint32_t intseid, const uint8_t conf[4]);
+ 
++/* The acceptor (AVDTP 1.3 §8, the device's own commands): many sinks discover, configure and open the stream
++ * themselves once the signalling channel is up, the source answering, as phones and computers do. Our one stream
++ * end-point, BV_SEID: an audio source of SBC at what the encoder makes (44.1 kHz, joint stereo, 16 blocks, 8
++ * subbands, loudness, bitpool 2..53). */
++#define BV_SEID 1u
++struct bv_sep {
++    uint8_t used;                                  /* configured (by the device, or by our SET_CONFIGURATION) */
++    uint8_t by_dev;                                /* configured by the device: the set-up is its */
++    uint8_t opened;                                /* OPEN accepted: its media channel comes */
++    uint8_t media;                                 /* the media channel is open (the caller's to set) */
++    uint8_t started;                               /* streaming */
++    uint8_t peer;                                  /* the device's SEID (its INT SEID in SET_CONFIGURATION) */
++    uint8_t conf[4];                               /* the SBC configuration */
++};
++enum { BV_EV_NONE, BV_EV_CONF, BV_EV_OPEN, BV_EV_START, BV_EV_SUSPEND, BV_EV_CLOSE };
++/* a command from the device (p, n: the whole PDU) -> our answer's PDU in out (its length, 0: none), the end-point
++ * updated, *ev what changed (BV_EV_*). out: 16 bytes */
++uint32_t bv_acp(const uint8_t *p, uint32_t n, struct bv_sep *s, uint8_t *out, uint32_t *ev);
++
+ #endif
+diff --git a/bt/br/bt_ssp.c b/bt/br/bt_ssp.c
+index 66e41ee..020a9b3 100644
+--- a/bt/br/bt_ssp.c
++++ b/bt/br/bt_ssp.c
+@@ -32,6 +32,8 @@ struct btp {
+     uint8_t init;                                       /* 1: we started it (btp_start): A is us, B the device */
+     uint8_t bonded;                                     /* 1: the link key is a bond's, kept from an earlier pairing */
+     uint8_t dev_authed;                                 /* 1: the device authenticated us (its au_rand answered) */
++    uint8_t stale;                                      /* 1: the device asked for a key we do not have (it remembers an
++                                                         * old pairing with the FM-1; MANIFOLD 1.0.6) */
+     uint8_t own_addr[6], peer_addr[6];                  /* air order */
+     uint8_t priv[24], pub[48], peer_pub[48], dhkey[24]; /* spec order */
+     uint8_t na[16], nb[16];                             /* the initiator's and the responder's nonce, spec order */
+@@ -409,6 +411,16 @@ static int btp_in(struct btp *p, const uint8_t *pdu, uint32_t len)
+         p->st = BTP_PAIRED;
+         return 1;
+     case BTL_AU_RAND:                                   /* the device authenticates us: SRES = E1(LK, AU_RAND, our address) */
++        if ((p->st == BTP_IDLE || p->st == BTP_IOCAP) && !p->bonded && n >= 16u) {
++            /* (no key: it remembers a pairing we do not. "PIN or key missing", as the spec has it (Part C 4.2.1.1),
++               so it may pair afresh; it was "unknown PDU" before MANIFOLD 1.0.6) */
++            uint8_t a[2];
++            a[0] = (uint8_t)op, a[1] = BTL_ERR_PIN_OR_KEY_MISSING;
++            p->tid = (uint8_t)tid;
++            btp_put(p, BTL_NOT_ACCEPTED, a, 2);
++            p->stale = 1;
++            return 1;
++        }
+         if (p->st < BTP_PAIRED || p->st == BTP_FAILED || n < 16u)
+             return 0;
+         {
+diff --git a/device/app.ld b/device/app.ld
+index 06002a2..b3c1c5f 100644
+--- a/device/app.ld
++++ b/device/app.ld
+@@ -14,8 +14,8 @@ MEMORY
+ {
+     XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x9DFBC   /* the app slot (0x8DFBC) and 64 KB: the image before
+                                                        * boot_pack packs it; build.py checks the slot */
+-    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x8000
+-    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
++    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0xBC00   /* (was 0x8000: MANIFOLD's control tick runs from RAM too) */
++    RAM    (rwx) : ORIGIN = 0x01C0BC00, LENGTH = 81K      /* (was 0x01C08000, 96K) */
+     POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
+     NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
+ }
+diff --git a/device/main_fm1.c b/device/main_fm1.c
+index 89d4069..bf64ad5 100644
+--- a/device/main_fm1.c
++++ b/device/main_fm1.c
+@@ -433,6 +433,7 @@ static int log_frame(const uint8_t *p, uint32_t n)
+         shim_off_max = 0;
+     }
+ #if FM1B_BLE_OWN
++#if !defined(BLE_DIAG) || BLE_DIAG                 /* (its counters compiled out with BLE_DIAG 0: build.py, bt_log) */
+     {   /* the own stack's link layer: advertising events, connections taken / refused, packets good / CRC bad,
+          * links closed : the last reason, the longest BLE interrupt (us) */
+         q = b;
+@@ -456,6 +457,7 @@ static int log_frame(const uint8_t *p, uint32_t n)
+         *q = 0;
+         log_line_send(b);
+     }
++#endif
+ #else
+     {   /* the radio's tasks' deepest stacks and its heap's most, now (the "stacks" lines may have scrolled away) */
+         extern int shim_stack_depth(int task);
+@@ -776,8 +778,13 @@ static void enter_uboot(const char *why)
+ {
+     fm1_audio_stop();
+     lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 110, 240, SYS_S, why, C_WHITE, 1);
+-    fm1_delay_ms(20);
++    sys_box(0, 40, 240, SYS_B, "UPDATE MODE", C_HI, 1);
++    sys_box(0, 84, 240, SYS_S, why, C_WHITE, 1);
++    sys_box(0, 114, 240, SYS_S, "THE SCREEN GOES DARK", C_WHITE, 1);
++    sys_box(0, 134, 240, SYS_S, "WHILE THE COMPUTER", C_WHITE, 1);
++    sys_box(0, 154, 240, SYS_S, "WRITES THE FIRMWARE.", C_WHITE, 1);
++    sys_box(0, 184, 240, SYS_S, "WAIT. DO NOT UNPLUG.", C_HI, 1);
++    { uint32_t i; for (i = 0; i < 12u; i++) { fm1_delay_ms(100); fm1_wdt_feed(); } }   /* long enough to read: the chip's own updater draws nothing */
+     usb_detach();
+     fm1_delay_ms(30);
+     bootguard.pending = 0;                          /* intentional reset: not a failed boot */
+@@ -894,7 +901,7 @@ static void fm1_main(void)
+                                                      * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
+         fm1_clock_read(clock_boot);
+         clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
+-        flash_ok = FL_FAR(fl_jedec_ram)() == 0x856014u;   /* the expected 1 MiB part, else RAM only */
++        flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());   /* an FM-1's 1 MiB part (either), else RAM only */
+ #if FM1B_WIFI || FM1B_BLE
+         if (flash_ok)
+             FL_FAR(fl_uid_ram)(flash_uid);
+@@ -977,6 +984,12 @@ static void fm1_main(void)
+ #ifdef APP_BOOT
+     app_boot();                                     /* the app's own start (a radio), the platform up */
+ #endif
++    {   /* the battery once at the SDK's settings, while the converter is still the main loop's: the scale for the
++           scan's readings later (and the first level at once) */
++        int32_t b = fm1_an.con || fm1_an.pend ? -1 : fm1_adc_read(FM1_ADC_BATT);
++        if (b > 0)
++            batt_raw = batt_ref = b;
++    }
+     app_ui_init();
+ 
+     for (;;) {
+@@ -996,7 +1009,25 @@ static void fm1_main(void)
+                 master_pos = mirror_in_master(remote.master >= 0 ? (uint32_t)remote.master : (uint32_t)(knob / 4));
+             }
+         }
+-        if (!fm1_an.con && !fm1_an.pend && fm1_ms - batt_t >= 100u) {   /* the battery, ten times a second (plat_battery) */
++        if (fm1_an.con) {                           /* the keys' readings on: the battery in the pot's slot, every 10 s
++                                                     * (the keys keep every reading; the pot skips one) */
++            if (fm1_an.batt_got) {
++                int32_t v = fm1_an.batt, b;
++                fm1_an.batt_got = 0;
++                if (v > 0) {
++                    if (!batt_k) {                  /* the first: its ratio to the slow reading at power-on (the scan's
++                                                     * fast conversion may settle short on the divider) */
++                        batt_k = batt_ref > 0 ? batt_ref * 256 / v : 256;
++                        batt_k = batt_k < 192 ? 192 : batt_k > 384 ? 384 : batt_k;
++                    }
++                    b = v * batt_k / 256;
++                    batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 4 : b;
++                }
++            } else if (!fm1_an.batt_req && fm1_ms - batt_t >= 10000u) {
++                batt_t = fm1_ms;
++                fm1_an.batt_req = 1;
++            }
++        } else if (!fm1_an.pend && fm1_ms - batt_t >= 100u) {   /* the battery, ten times a second (plat_battery) */
+             int32_t b = fm1_adc_read(FM1_ADC_BATT);
+             batt_t = fm1_ms;
+             if (b > 0)
+diff --git a/device/plat_fm1.c b/device/plat_fm1.c
+index 50aa17c..e93870e 100644
+--- a/device/plat_fm1.c
++++ b/device/plat_fm1.c
+@@ -45,6 +45,8 @@ uint32_t plat_master(void) { return master_pos; }
+ /* the battery: ADC ch3 (its divider), a slow average by the main loop. The stock firmware's thresholds, as X0X, melodee
+  * and dxsloop use them, give 0-3 bars; there is no charger line, so a USB host means power */
+ static int32_t batt_raw;
++static int32_t batt_ref;                         /* a reading at the SDK's settings before the keys' readings start */
++static int32_t batt_k;                           /* the scan's readings to the SDK's scale, x 256 (0: not set yet) */
+ static int8_t batt_bars = -1;
+ int plat_battery(void)                           /* (a level moves once the reading is 4 past its threshold) */
+ {
+diff --git a/device/storage.c b/device/storage.c
+index 7e6e52a..2141d2c 100644
+--- a/device/storage.c
++++ b/device/storage.c
+@@ -25,6 +25,8 @@
+  * until every one has moved a lookup scans them too (st_pool_scan: the pool's own sectors once they are gone). An
+  * object whose current copy the app calls empty (APP_STORE_POOL_EMPTY(obj, payload, len), its option: a placeholder
+  * the layout before needed and the pool does not) is dropped first instead, wherever its copies are.
++ * APP_STORE_POOL_FOREIGN(obj, payload, len), the app's option: a current copy it does not recognise (another
++ * firmware's record in the data area, the same format) is erased at boot, that copy alone, before anything else.
+  */
+ #define ST_MAGIC 0x30583058u                   /* "X0X0": never mistaken for a Felucca object */
+ #define ST_SECTOR 4096u
+@@ -363,6 +365,21 @@ static int st_load_prev(uint32_t obj, void *dst, uint32_t max)
+ static int st_pool_boot(void)
+ {
+     int left = 0;
++#ifdef APP_STORE_POOL_FOREIGN
++    for (uint32_t o = APP_STORE_POOL_OBJ0; o < ST_POOL_LAST; o++)   /* a current copy the app does not recognise (another
++                                                      * firmware's record of the same format): that copy alone erased,
++                                                      * until the current one is the app's or none is left */
++        for (;;) {
++            st_hdr_t h;
++            int c = st_pool_find(o, &h, 0);           /* (its payload in st_buf) */
++            if (c < 0 || !APP_STORE_POOL_FOREIGN(o, st_buf, h.len))
++                break;
++            if (st_erase(APP_STORE_POOL_BASE + (uint32_t)c * ST_SECTOR)) {
++                left++;
++                break;
++            }
++        }
++#endif
+ #ifdef APP_STORE_POOL_EMPTY
+     for (uint32_t o = APP_STORE_POOL_OBJ0; o < ST_POOL_LAST; o++) {   /* the empty ones dropped, the current copy last */
+         st_hdr_t h;                                   /* (a power cut between: the next boot drops it again, never an */
+diff --git a/include/plat.h b/include/plat.h
+index f3ff8eb..28235f4 100644
+--- a/include/plat.h
++++ b/include/plat.h
+@@ -36,7 +36,7 @@ uint32_t plat_keys(void);              /* held: bit k = key k (0 = F3) */
+ int32_t plat_enc(int role);            /* detents since the last call, + = clockwise; EN_* */
+ uint32_t plat_master(void);            /* MASTER pot's position, 0..4096 (the render gets it as a gain: APP_GAIN) */
+ int plat_battery(void);                /* the battery: 0 (empty) .. 3 (full), 4 a USB host powers the FM-1, -1 not read
+-                                        * yet (the keys' readings own the converter: APP_KEY_SENSE) */
++                                        * yet (with the keys' readings on: every 10 s, in the MASTER pot's scan slot, scaled to a reading at power-on) */
+ 
+ /* lights: bright buttons and keys, and dim ones (a short pulse each scan frame; a bright bit wins); glow 0 the dim
+  * ones off, 1 low, 2 high. Bit NB in buttons / dim_buttons is PLAY's second, green LED */
+diff --git a/tests/bt/bt_avdtp_test.c b/tests/bt/bt_avdtp_test.c
+index 025377d..ebf8d05 100644
+--- a/tests/bt/bt_avdtp_test.c
++++ b/tests/bt/bt_avdtp_test.c
+@@ -29,6 +29,13 @@ int main(void)
+     check("a fragmented packet is not read", !bv_hdr((const uint8_t *)"\x14\x01", 2, &l, &m, &s));
+     check("DISCOVER answer: the free sink is SEID 3", bv_pick_sink(disc, 8) == 3);
+     check("... none when only a source", bv_pick_sink(disc, 4) == 0);
++    {
++        uint8_t s[8];
++        static const uint8_t d3[8] = {0x02, 0x01, 0x04, 0x08, 0x08, 0x08, 0x0C, 0x08};   /* sinks 1, 2, 3 */
++        static const uint8_t aac[16] = {0x02, 0x02, 1, 0, 7, 8, 0x00, 0x02, 0x80, 0x01, 0x8C, 0x83, 0x00, 0x00, 8, 0};
++        check("DISCOVER: every free sink, in order", bv_sinks(d3, 8, s, 8) == 3 && s[0] == 1 && s[2] == 3);
++        check("an AAC endpoint: codec 2, no SBC", bv_caps_codec(aac, 16) == 2 && !bv_caps_sbc(aac, 16, s));
++    }
+     check("GET_CAPABILITIES answer: SBC FF FF 02 35", bv_caps_sbc(caps, 14, sbc) && sbc[0] == 0xFF && sbc[3] == 53);
+     check("... no codec, no SBC", !bv_caps_sbc(caps, 6, sbc));
+     check("SBC choice: 44.1 kHz joint stereo, 16 blocks 8 subbands loudness, bitpool 2..53",
+@@ -41,6 +48,58 @@ int main(void)
+     conf[0] = 0x21, conf[1] = 0x15, conf[2] = 2, conf[3] = 53;
+     check("SET_CONFIGURATION parameters: ACP 3, INT 1, transport, SBC", bv_setconf_par(o, 3, 1, conf) == 12 &&
+                                                                              !memcmp(o, setp, 12));
++    {                                              /* the acceptor: a speaker that sets the stream up itself */
++        struct bv_sep e;
++        uint32_t ev, k;
++        static const uint8_t c_disc[2] = {0x30, 0x01};
++        static const uint8_t c_caps[3] = {0x40, 0x0C, 1 << 2};
++        static const uint8_t c_caps9[3] = {0x40, 0x02, 9 << 2};
++        static const uint8_t c_set[14] = {0x50, 0x03, 1 << 2, 2 << 2, 1, 0, 7, 6, 0, 0, 0x21, 0x15, 2, 35};
++        static const uint8_t c_set48[14] = {0x50, 0x03, 1 << 2, 2 << 2, 1, 0, 7, 6, 0, 0, 0x11, 0x15, 2, 35};
++        static const uint8_t c_open[3] = {0x60, 0x06, 1 << 2}, c_start[3] = {0x70, 0x07, 1 << 2};
++        static const uint8_t c_susp[3] = {0x80, 0x09, 1 << 2}, c_close[3] = {0x90, 0x08, 1 << 2};
++        static const uint8_t c_abort[3] = {0xA0, 0x0A, 1 << 2}, c_delay[5] = {0xB0, 0x0D, 1 << 2, 0, 150};
++        static const uint8_t c_sec[3] = {0xC0, 0x0B, 1 << 2};
++        static const uint8_t r_caps[12] = {0x42, 0x0C, 1, 0, 7, 6, 0, 0, 0x21, 0x15, 2, 53};
++        memset(&e, 0, sizeof e);
++        k = bv_acp(c_disc, 2, &e, o, &ev);
++        check("acceptor DISCOVER: our source SEID 1, free", k == 4 && o[0] == 0x32 && o[1] == 1 && o[2] == 4 && o[3] == 0);
++        k = bv_acp(c_caps, 3, &e, o, &ev);
++        check("... GET_ALL_CAPABILITIES: transport, SBC 21 15 02 35", k == 12 && !memcmp(o, r_caps, 12));
++        k = bv_acp(c_caps9, 3, &e, o, &ev);
++        check("... GET_CAPABILITIES of SEID 9: BAD_ACP_SEID", k == 3 && o[0] == 0x43 && o[2] == 0x12);
++        k = bv_acp(c_start, 3, &e, o, &ev);
++        check("... START before configuration: BAD_STATE after the SEID", k == 4 && o[0] == 0x73 && o[2] == 4 && o[3] == 0x31);
++        k = bv_acp(c_set48, 14, &e, o, &ev);
++        check("... SET_CONFIGURATION 48 kHz: UNSUPPORTED_CONFIGURATION, category 7", k == 4 && o[0] == 0x53 && o[2] == 7 &&
++              o[3] == 0x29 && !e.used);
++        k = bv_acp(c_set, 14, &e, o, &ev);
++        check("... SET_CONFIGURATION 44.1 kHz joint, bitpool 35: accepted", k == 2 && o[0] == 0x52 && ev == BV_EV_CONF &&
++              e.used && e.by_dev && e.peer == 2 && e.conf[0] == 0x21 && e.conf[3] == 35);
++        k = bv_acp(c_set, 14, &e, o, &ev);
++        check("... again: SEP_IN_USE", k == 4 && o[3] == 0x13);
++        k = bv_acp(c_disc, 2, &e, o, &ev);
++        check("... DISCOVER now: in use", k == 4 && o[2] == 6);
++        k = bv_acp(c_open, 3, &e, o, &ev);
++        check("... OPEN: accepted", k == 2 && o[0] == 0x62 && ev == BV_EV_OPEN && e.opened);
++        k = bv_acp(c_start, 3, &e, o, &ev);
++        check("... START before the media channel: BAD_STATE", k == 4 && o[3] == 0x31 && !e.started);
++        e.media = 1;
++        k = bv_acp(c_start, 3, &e, o, &ev);
++        check("... START with it: accepted", k == 2 && o[0] == 0x72 && ev == BV_EV_START && e.started);
++        k = bv_acp(c_delay, 5, &e, o, &ev);
++        check("... DELAY_REPORT: accepted", k == 2 && o[0] == 0xB2 && ev == BV_EV_NONE);
++        k = bv_acp(c_susp, 3, &e, o, &ev);
++        check("... SUSPEND: accepted", k == 2 && o[0] == 0x82 && ev == BV_EV_SUSPEND && !e.started);
++        k = bv_acp(c_sec, 3, &e, o, &ev);
++        check("... SECURITY_CONTROL: NOT_SUPPORTED_COMMAND", k == 3 && o[0] == 0xC3 && o[2] == 0x19);
++        k = bv_acp(c_close, 3, &e, o, &ev);
++        check("... CLOSE: accepted, free", k == 2 && o[0] == 0x92 && ev == BV_EV_CLOSE && !e.used && !e.opened);
++        k = bv_acp(c_abort, 3, &e, o, &ev);
++        check("... ABORT: always accepted", k == 2 && o[0] == 0xA2);
++        k = bv_acp(r_caps, 12, &e, o, &ev);
++        check("... an accept is not a command: no answer", k == 0);
++    }
+     printf(fails ? "bt_avdtp_test: %d FAILED\n" : "bt_avdtp_test: all ok\n", fails);
+     return fails != 0;
+ }
+diff --git a/tests/bt/bt_ssp_test.c b/tests/bt/bt_ssp_test.c
+index cd679ce..521807b 100644
+--- a/tests/bt/bt_ssp_test.c
++++ b/tests/bt/bt_ssp_test.c
+@@ -344,8 +344,28 @@ static void run_bonded(int wrong_key)
+     }
+ }
+ 
++/* a device that remembers an old pairing asks us to authenticate before any pairing: "PIN or key missing" back (it
++   may pair afresh), the pairing still to come (MANIFOLD 1.0.6) */
++static void run_stale(void)
++{
++    const uint8_t own[6] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66}, peer[6] = {0x93, 0x2a, 0xde, 0xdd, 0x3a, 0xd8};
++    uint8_t au[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, iocap_a[3] = {3, 0, 4};
++    uint32_t len;
++    const uint8_t *p;
++    nout = rd = 0;
++    btp_begin(&fm, own, peer, rng, sink, 0);
++    dev_pdu(BTL_AU_RAND, au, 16);
++    p = next(BTL_NOT_ACCEPTED, &len);
++    check("an old pairing's au_rand, no key: not accepted, PIN or key missing", p && p[0] == BTL_AU_RAND &&
++          p[1] == BTL_ERR_PIN_OR_KEY_MISSING && fm.stale && fm.st == BTP_IDLE);
++    dev_pdu(BTL_ESCAPE << 8 | BTL_X_IO_CAPABILITY_REQ, iocap_a, 3);
++    p = next(BTL_ESCAPE << 8 | BTL_X_IO_CAPABILITY_RES, &len);
++    check("... then its fresh pairing goes ahead", p && fm.st == BTP_PK_RX);
++}
++
+ int main(void)
+ {
++    run_stale();
+     run(0);
+     run(1);
+     run_initiator(0);
+diff --git a/tests/run_tests.sh b/tests/run_tests.sh
+index 64797f3..941696f 100755
+--- a/tests/run_tests.sh
++++ b/tests/run_tests.sh
+@@ -34,6 +34,8 @@ run uac-mix sh -c "$CC -std=c99 -O2 -w -Ibsp/chip -Ibsp/boards/fm1 -o $OUT/uac_m
+ run storage sh -c "$CC -O2 -w -o $OUT/storage_test tests/storage_test.c && $OUT/storage_test"
+ run storage-pool sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/storage_pool_test \
+     tests/storage_pool_test.c && $OUT/storage_pool_test"     # the pool (APP_STORE_POOL): the move, saves, cuts
++run storage-pool-manifold sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -Wno-unused-function -o $OUT/storage_pool_manifold_test \
++    tests/storage_pool_manifold_test.c && $OUT/storage_pool_manifold_test"   # MANIFOLD's 64 slots; foreign records
+ run fastmath sh -c "$CC -O2 -w -o $OUT/fastmath_test tests/fastmath_test.c -lm && $OUT/fastmath_test"
+ run midi-rel sh -c "$CC -O2 -std=c99 -Wall -Wextra -Werror -o $OUT/midi_rel_test tests/midi_rel_test.c && $OUT/midi_rel_test"   # include/midi_rel.h
+ run boot-pack sh tests/boot_pack_test.sh               # the boot's LZMA load images (boot_pack = true)
+diff --git a/tests/storage_pool_manifold_test.c b/tests/storage_pool_manifold_test.c
+new file mode 100644
+index 0000000..8ebb133
+--- /dev/null
++++ b/tests/storage_pool_manifold_test.c
+@@ -0,0 +1,204 @@
++/* SPDX-License-Identifier: MPL-2.0 */
++/* Host test of device/storage.c's pool laid out as MANIFOLD 1.0.4's (app.h): 64 patch slots and Bluetooth's object
++ * pooled in 69 sectors from 0x97000, where 1.0 had 16 slot pairs (the pool's first 32 sectors) and Bluetooth's pair at
++ * 0xDE000 (past the pool: moved in), the panel's pair at 0xDC000 left alone. And APP_STORE_POOL_FOREIGN: another
++ * firmware's records of the same format in the data area, one of them newer than a slot's own copy, never stand in
++ * front of MANIFOLD's.
++ *   - boot: the 16 slots load as before, Bluetooth's moves in (its old pair erased), the panel stays, the foreign
++ *     copies are gone; again: nothing changes
++ *   - every one of the 64 slots saved, three times over: each loads its last, Bluetooth's still loads
++ *   - random saves with power cuts: each slot loads as it was or as saved */
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <stdlib.h>
++
++static uint8_t nor[0x100000];
++static int fail_after = -1;            /* power-cut injection: every program and erase after N fails */
++static uint32_t ops;
++static int st_read(uint32_t off, void *dst, uint32_t n) { memcpy(dst, nor + off, n); return 0; }
++static int cut(void)
++{
++    ops++;
++    if (fail_after == 0)
++        return 1;
++    if (fail_after > 0)
++        fail_after--;
++    return 0;
++}
++static int st_erase(uint32_t off)
++{
++    if (cut())
++        return -9;
++    memset(nor + off, 0xFF, 4096);
++    return 0;
++}
++static int st_prog(uint32_t off, const void *src, uint32_t n)
++{
++    const uint8_t *s = src;
++    uint32_t i;
++    if (cut())
++        return -9;
++    if ((off & 0xFFu) + n > 256u) {
++        printf("page wrap at %#x\n", off);
++        exit(1);
++    }
++    for (i = 0; i < n; i++)
++        nor[off + i] &= s[i];
++    return 0;
++}
++#include "../include/plat.h"
++#define N_PATCH 64
++enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_P0, OBJ_BLE = OBJ_P0 + 16, OBJ_P16, OBJ_NOBJ = OBJ_P16 + N_PATCH - 16 };
++#define APP_STORE_MAP {0xFC000u, 0xDC000u, \
++    0x97000u, 0x99000u, 0x9B000u, 0x9D000u, 0x9F000u, 0xA1000u, 0xA3000u, 0xA5000u, \
++    0xA7000u, 0xA9000u, 0xAB000u, 0xAD000u, 0xAF000u, 0xB1000u, 0xB3000u, 0xB5000u, \
++    0xDE000u}
++#define APP_STORE_POOL
++#define APP_STORE_POOL_BASE 0x97000u
++#define APP_STORE_POOL_N 69u
++#define APP_STORE_POOL_OLD 73u
++#define APP_STORE_POOL_OBJ0 OBJ_P0
++#define APP_STORE_POOL_OBJN (OBJ_NOBJ - OBJ_P0)
++static int patch_magic(const uint8_t *p, uint32_t n)
++{
++    return n >= 4u && p[1] == 0x50u && p[2] == 0x4Eu && p[3] == 0x4Du && (p[0] == 0x38u || p[0] == 0x39u);
++}
++#define APP_STORE_POOL_FOREIGN(obj, p, n) ((obj) != OBJ_BLE && !patch_magic((p), (n)))
++#include "../device/storage.c"
++
++static const uint32_t OLD_MAP[OBJ_NOBJ] = APP_STORE_MAP;
++static int bad;
++static void check(const char *what, int ok)
++{
++    printf("%-72s %s\n", what, ok ? "ok" : "FAIL");
++    bad += !ok;
++}
++static void put(uint32_t base, uint32_t obj, uint32_t slot, uint32_t seq, const uint8_t *p, uint32_t len)
++{
++    st_hdr_t h;
++    memset(nor + base, 0xFF, ST_SECTOR);
++    memcpy(nor + base + ST_PAYLOAD_OFF, p, len);
++    memset(&h, 0, sizeof h);
++    h.magic = ST_MAGIC, h.type = (uint16_t)obj, h.slot = (uint16_t)slot, h.seq = seq, h.len = len;
++    h.crc = st_crc32(p, len);
++    h.rsv[0] = h.rsv[1] = 0xFFFFFFFFu;
++    h.hcrc = st_crc32(&h, sizeof h - 4u);
++    memcpy(nor + base, &h, sizeof h);
++}
++#define PLEN 3052u                                   /* a MANIFOLD patch */
++static void patch(uint8_t *p, uint32_t salt)          /* "MNP9", then bytes of its own */
++{
++    p[0] = 0x39, p[1] = 0x50, p[2] = 0x4E, p[3] = 0x4D;
++    for (uint32_t i = 4; i < PLEN; i++)
++        p[i] = (uint8_t)(salt * 131u + i * 7u + (i >> 8));
++}
++static uint8_t want[OBJ_NOBJ][ST_PAYLOAD_MAX];
++static int want_len[OBJ_NOBJ];
++static int loads_as(uint32_t obj, const uint8_t *p, int len)
++{
++    static uint8_t got[ST_PAYLOAD_MAX];
++    int n = st_load(obj, got, sizeof got);
++    return len <= 0 ? n < 0 : n == len && !memcmp(got, p, (size_t)len);
++}
++static int all_load(void)
++{
++    for (uint32_t o = OBJ_PANEL; o < OBJ_NOBJ; o++)
++        if (!loads_as(o, want[o], want_len[o])) {
++            printf("  object %u\n", (unsigned)o);
++            return 0;
++        }
++    return 1;
++}
++static uint32_t slot_obj(uint32_t s) { return s < 16u ? OBJ_P0 + s : OBJ_P16 + s - 16u; }
++
++int main(void)
++{
++    uint8_t old[ST_PAYLOAD_MAX], junk[600];
++    uint32_t s, o, i;
++    /* 1.0's flash: 12 of 16 slots, some with an older copy in the other half; Bluetooth's at 0xDE000; the panel */
++    memset(nor, 0xFF, sizeof nor);
++    st_pool_scan = APP_STORE_POOL_OLD;
++    for (s = 0; s < 16u; s++) {
++        o = OBJ_P0 + s;
++        if (s % 4u == 3u)
++            continue;
++        patch(want[o], o);
++        want_len[o] = PLEN;
++        if (s % 3u == 0u) {
++            patch(old, o + 99u);
++            put(OLD_MAP[o] + (s & 1u) * ST_SECTOR, o, s & 1u, 4u, old, PLEN);
++            put(OLD_MAP[o] + !(s & 1u) * ST_SECTOR, o, !(s & 1u), 5u, want[o], PLEN);
++        } else {
++            put(OLD_MAP[o] + (s & 1u) * ST_SECTOR, o, s & 1u, 1u, want[o], PLEN);
++        }
++    }
++    for (i = 0; i < 200u; i++)
++        want[OBJ_BLE][i] = (uint8_t)(i * 3u + 1u);
++    want_len[OBJ_BLE] = 200;
++    put(0xDE000u, OBJ_BLE, 0, 6u, want[OBJ_BLE], 200);
++    patch(old, 7u);
++    put(0xDF000u, OBJ_BLE, 1, 5u, old, 200);          /* (its older copy) */
++    for (i = 0; i < 64u; i++)
++        want[OBJ_PANEL][i] = (uint8_t)(0xA0u + i);
++    want_len[OBJ_PANEL] = 64;
++    put(0xDC000u, OBJ_PANEL, 0, 2u, want[OBJ_PANEL], 64);
++    /* another firmware's records where 1.0 never wrote: one newer than slot 1's own copy, one in bank C's range,
++     * and a sector of something else entirely */
++    memset(junk, 0x5A, sizeof junk);
++    put(0x97000u + 40u * ST_SECTOR, OBJ_P0 + 1u, 40, 77u, junk, sizeof junk);
++    put(0x97000u + 50u * ST_SECTOR, OBJ_P16 + 20u, 50, 3u, junk, sizeof junk);
++    memset(nor + 0x97000u + 60u * ST_SECTOR, 0x12, 300);
++    check("before the boot: slot 2 reads another firmware's record", !loads_as(OBJ_P0 + 1u, want[OBJ_P0 + 1u], PLEN));
++
++    check("boot: everything moved (st_pool_boot 0)", st_pool_boot() == 0);
++    check("the 12 slots of 1.0 load as before, Bluetooth's and the panel's too", all_load());
++    check("Bluetooth's old pair at 0xDE000 erased", nor[0xDE000u] == 0xFFu && nor[0xDF000u] == 0xFFu);
++    check("the panel's pair at 0xDC000 left where it was", nor[0xDC000u] != 0xFFu);
++    check("the foreign records gone (sectors 40, 50)", nor[0x97000u + 40u * ST_SECTOR] == 0xFFu &&
++          nor[0x97000u + 50u * ST_SECTOR] == 0xFFu);
++    check("boot again: nothing to do, everything still loads", st_pool_boot() == 0 && all_load());
++
++    for (i = 0; i < 3u; i++)                          /* every slot, three times: each loads its last */
++        for (s = 0; s < N_PATCH; s++) {
++            o = slot_obj(s);
++            patch(want[o], o * 7u + i);
++            want_len[o] = PLEN;
++            if (st_save(o, want[o], PLEN)) {
++                printf("  save slot %u round %u failed\n", (unsigned)s, (unsigned)i);
++                bad++;
++            }
++        }
++    check("64 slots saved three times over: each loads its last, Bluetooth's too", all_load());
++    check("room left for a save (a sector to spare)", st_pool_room() >= 1);
++    check("boot again: everything loads", st_pool_boot() == 0 && all_load());
++
++    {   /* random saves, a power cut in some: a slot loads as it was or as saved, the others as they were */
++        uint32_t rng = 12345u, cuts = 0;
++        int ok = 1;
++        for (i = 0; i < 400u && ok; i++) {
++            uint8_t nw[ST_PAYLOAD_MAX];
++            int rc;
++            rng = rng * 1103515245u + 12345u;
++            s = (rng >> 8) % N_PATCH;
++            o = slot_obj(s);
++            patch(nw, rng);
++            fail_after = (rng >> 20) % 4u == 0u ? (int)((rng >> 12) % 16u) : -1;
++            rc = st_save(o, nw, PLEN);
++            fail_after = -1;
++            if (rc == 0) {
++                memcpy(want[o], nw, PLEN);
++            } else {
++                cuts++;
++                st_pool_boot();                       /* (the power back: a boot) */
++                if (loads_as(o, nw, PLEN))
++                    memcpy(want[o], nw, PLEN);        /* (cut after the commit record: saved) */
++            }
++            ok = all_load();
++        }
++        printf("  (%u saves, %u cut)\n", (unsigned)i, (unsigned)cuts);
++        check("400 random saves with power cuts: every slot as it was or as saved", ok);
++    }
++    printf(bad ? "storage_pool_manifold: %d FAILED\n" : "storage_pool_manifold: all ok\n", bad);
++    return bad != 0;
++}
+diff --git a/tools/build.py b/tools/build.py
+index 24011e2..517b6ae 100755
+--- a/tools/build.py
++++ b/tools/build.py
+@@ -629,7 +629,8 @@ def build_app():
+         if CONF.get("bt_audio"):                   # Bluetooth audio out (A2DP source, bt/br)
+             flags.append("-DFM1B_BT_AUDIO=1")
+             if CONF.get("bt_log"):                 # its step-by-step lines on the radio's log (fm1_remote.py log)
+-                flags.append("-DFM1B_BT_LOG=1")
++                flags += ["-DFM1B_BT_LOG=1", "-DBLE_DIAG=0"]   # (and no 10 s radio summary: it pushed the set-up's
++                                                   # lines out of the log's 32)
+         if CONF.get("ble_pairing"):                # pairing and an encrypted link (LE legacy, Just Works; the bond kept)
+             flags += ["-DBLE_LL_ENC=1", "-DBLE_SMP_LEGACY=1"]
+         GEN.mkdir(parents=True, exist_ok=True)    # the radio's start-up program (fm1_ble_rf.h includes it)
+@@ -846,7 +847,7 @@ def check(img, syms, dis, rt):
+         if bt:
+             errors.append(f"ble_stack = own links JieLi's Bluetooth code: {bt}")
+         rf = re.search(r"^([0-9a-f]+) .*\sfm1_rf_burst_run$", syms, re.M)
+-        if not rf or not 0x01C00000 <= int(rf.group(1), 16) < 0x01C08000:
++        if not rf or not 0x01C00000 <= int(rf.group(1), 16) < 0x01C0BC00:
+             errors.append("fm1_rf_burst_run is not in .ram_text (the radio's crystal ramp must run from RAM)")
+         else:
+             notes.append("own Bluetooth stack: nothing of JieLi's linked, the radio's ramp in RAM")
+@@ -869,9 +870,9 @@ def check(img, syms, dis, rt):
+     def sym(name):
+         mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
+         return int(mm.group(1), 16) if mm else 0
+-    bss = sym("_bss_end") - 0x01C08000
++    bss = sym("_bss_end") - (0x01C08000 if WIFI else 0x01C0BC00)   # (app.ld: the RAM code window is 47 KB)
+     pool = sym("_pool_end") - sym("_pool_start")
+-    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (96 * 1024, 0x54000, 8192)   # (app_wifi.ld)
++    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (81 * 1024, 0x54000, 8192)   # (app_wifi.ld)
+     if os.environ.get("FM1B_POOL_SPARE", "").isdigit():   # an app's own build for itself (a demo build with mirror)
+         spare = int(os.environ["FM1B_POOL_SPARE"])
+     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram}; pool {pool} B of {pool_max}")
