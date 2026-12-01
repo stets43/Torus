@@ -1,8 +1,8 @@
-# MANIFOLD: a generative resonator-bank instrument for the M-VAVE FM-1, on fm1-base (tools/build.py)
-name = "MANIFOLD"
-id_prefix = "FM-1_63"          # package identity: dev FM-1_6300, releases FM-1_63XXYYZZ
+# TORUS: a generative just-intonation instrument for the M-VAVE FM-1, on fm1-base (tools/build.py). Started from MANIFOLD 1.0.9
+name = "TORUS"
+id_prefix = "FM-1_64"          # package identity, its own (MANIFOLD is FM-1_63): dev FM-1_6400, releases FM-1_64XXYYZZ
 usb_manufacturer = "fm1-base"
-usb_product = "MANIFOLD FM-1"
+usb_product = "TORUS FM-1"
 o2 = ["dsp/*.c"]               # the engine: separate units at -O2 (the rest of the build is -Os)
 o2_cflags = ["-DMANIFOLD_FW=1"]
 cpu2 = true                    # the pad layer runs on the second core while the first runs the bank
@@ -12,7 +12,7 @@ ble = true                     # Bluetooth MIDI, and the radio Bluetooth audio n
 ble_stack = "own"              # fm1-base's own stack (bt/): no JieLi library; what bt_audio needs
 bt_audio = true                # Bluetooth audio out to headphones and speakers (A2DP source, SBC)
 bt_log = true                  # the audio set-up step by step on the radio's log (the installer's "Read the crash report")
-tagline = "a manifold of just-intonation resonators, struck, bowed and breathed by a generative rhythm section"
-repo = "https://github.com/stets43/Manifold"
+tagline = "a few rich voices in just intonation, shaped by a generative rhythm section"
+repo = "https://github.com/stets43/Torus"
 licence = "MPL-2.0"
 credits = "Built on fm1-base by Charles Vestal (MPL-2.0)."

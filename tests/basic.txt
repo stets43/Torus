@@ -1,5 +1,5 @@
-# MANIFOLD in the host simulator: tools/build.py manifold-fm1 --host, then
-#   build/host/manifold_host tests/basic.txt build/host
+# TORUS in the host simulator (from MANIFOLD's): tools/build.py torus --host, then
+#   build/host/torus_host tests/basic.txt build/host
 wait 800
 expect page 0
 # the power-on patch: a Groove roll on the 1-3-5-9 hexany, its ding on A1; the battery beside the tempo
@@ -702,9 +702,91 @@ wait 800
 expect bank 1
 expect patches_all 4
 expect patches 529
-# 1.0.5: a patch saved by 1.0.4 (MNP9) loads: its sound, the patterns off (their defaults), the keys' pull on, and its
-# matrix route to the Groove knob moved past the new parameters (176 -> 214)
-expect make9_28 1
+# and each survives the device's boot check (its own TRP1)
+expect pool_keeps_16 1
+expect pool_keeps_20 1
+expect pool_keeps_25 1
+expect pool_keeps_17 0
+# TORUS: a patch saved by MANIFOLD, of any of its formats (1.0.4's MNP9 to 1.0.9's test builds), is not read: its
+# slot loads nothing (the sound as it was) and, after a power cycle, is still Empty (the bank's patches as before)
+expect make9_21 1
+expect makeB_22 1
+expect makeA_23 1
+expect makeC_24 1
+expect makeD_26 1
+expect makeE_27 1
+expect makeF_28 1
+expect makeH_29 1
+expect envI_30 1
+reboot
+wait 800
+expect bank 1
+expect patches 529
+expect sound_mark 1
+# and the device's boot check keeps them, for MANIFOLD
+expect pool_keeps_21 1
+expect pool_keeps_22 1
+expect pool_keeps_23 1
+expect pool_keeps_24 1
+expect pool_keeps_26 1
+expect pool_keeps_27 1
+expect pool_keeps_28 1
+expect pool_keeps_29 1
+expect pool_keeps_30 1
+press HOME
+wait 30
+key 5 down
+wait 50
+key 5 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
+press HOME
+wait 30
+key 6 down
+wait 50
+key 6 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
+press HOME
+wait 30
+key 7 down
+wait 50
+key 7 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
+press HOME
+wait 30
+key 8 down
+wait 50
+key 8 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
+press HOME
+wait 30
+key 10 down
+wait 50
+key 10 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
+press HOME
+wait 30
+key 11 down
+wait 50
+key 11 up
+wait 30
+release HOME
+wait 1500
+expect sound_same 1
 press HOME
 wait 30
 key 12 down
@@ -713,15 +795,7 @@ key 12 up
 wait 30
 release HOME
 wait 1500
-expect pat0 0
-expect pat1 0
-expect pat2 0
-expect pat3 0
-expect last_route 218
-expect keys_pull 1
-# and one saved by the withdrawn drum-hits test build (MNPB): loads, its hit parameters and routes to them dropped,
-# its knob route moved (216 -> 214)
-expect makeB_29 1
+expect sound_same 1
 press HOME
 wait 30
 key 13 down
@@ -730,12 +804,7 @@ key 13 up
 wait 30
 release HOME
 wait 1500
-expect last_route 218
-expect first_route 0
-expect keys_pull 1
-expect colour 1
-# and one saved by an earlier 1.0.5 test build (MNPA, before the voices' colour): its route moved (196 -> 214)
-expect makeA_30 1
+expect sound_same 1
 press HOME
 wait 30
 key 14 down
@@ -744,23 +813,10 @@ key 14 up
 wait 30
 release HOME
 wait 1500
-expect last_route 218
-expect keys_pull 1
-expect colour 1
-expect hitcolour 1
-# and one saved by a later test build (MNPC, the voices' colour but not the hits'): its route moved (200 -> 214)
-expect makeC_31 1
-press HOME
-wait 30
-key 15 down
-wait 50
-key 15 up
-wait 30
-release HOME
-wait 1500
-expect last_route 218
-expect hitcolour 1
-# the colour's knobs: the voices' on Timbre, the hits' on Groove
+expect sound_same 1
+expect patches 529
+# the colour's knobs: the voices' on Timbre, the hits' on Groove (on this sound, which is not Dry)
+expect dry 0
 expect knobof_195 0
 expect knobof_198 0
 expect knobof_199 1
@@ -770,71 +826,11 @@ expect dstname_175 1
 expect dstname_182 1
 expect dstname_202 1
 expect dstname_206 1
-# and one saved before the undertones (MNPD): its route moved (208 -> 214)
-expect makeD_24 1
-press HOME
-wait 30
-key 8 down
-wait 50
-key 8 up
-wait 30
-release HOME
-wait 1500
-expect last_route 218
-# and one saved before Balance (MNPE): its route moved (212 -> 216)
-expect makeE_25 1
-press HOME
-wait 30
-key 9 down
-wait 50
-key 9 up
-wait 30
-release HOME
-wait 1500
-expect last_route 218
-# and 1.0.5's (MNPF): its route moved (214 -> 216), wet, its drums Follow
-expect makeF_26 1
-press HOME
-wait 30
-key 10 down
-wait 50
-key 10 up
-wait 30
-release HOME
-wait 1500
-expect last_route 218
-expect dry 0
-expect drnotes 0
 # Depth on Timbre; Clarity on no knob (it switches partials); Balance on Timbre
 expect knobof_207 0
 expect knobof_210 -1
 expect knobof_211 0
 expect knobof_212 0
-# (1.0.9) a 1.0.8 patch (MNPH): read, Weight 1.0.8's (0), its formant mapped to the new one (a lift: over the middle), routes kept
-expect makeH_27 1
-press HOME
-wait 30
-key 11 down
-wait 50
-key 11 up
-wait 30
-release HOME
-wait 1500
-expect last_route 218
-expect weight1 0
-expect formant1_lift 1
-# (1.0.9) an MNPI patch (a 1.0.9 test build's, Envelopes of 8): read, its Envelopes the same types of the 17
-expect envI_28 1
-press HOME
-wait 30
-key 12 down
-wait 50
-key 12 up
-wait 30
-release HOME
-wait 1500
-expect env1 7
-expect env2 5
 # the genre styles: PRESET to House (5), Hip-hop (1), Breakbeat (7): each roll puts a trained pattern on the kick, and
 # the drums play
 tap PLAY

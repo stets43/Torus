@@ -1,11 +1,11 @@
 {
-  "what": "Generative just-intonation firmware for the FM-1. Two layers of moving points wander a map of 41 scales and play the notes they pass; a rhythm without a grid drives four drums that follow the synth. Four knobs steer it, the keys play into it, and it can stream to Bluetooth speakers.",
+  "what": "Generative just-intonation firmware for the FM-1, in development. A sibling of MANIFOLD: a few rich, shaped voices instead of a wall of sound, driven by a generative rhythm section.",
   "author": "stets43",
   "kinds": [
     "synth"
   ],
-  "play": "https://stets43.github.io/Manifold/emu/",
-  "cheat": "https://stets43.github.io/Manifold/manual/",
+  "play": "https://stets43.github.io/Torus/emu/",
+  "cheat": "https://stets43.github.io/Torus/manual/",
   "image": "docs/card.png",
-  "color": "#40A8E8"
+  "color": "#E8A040"
 }

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
-# MANIFOLD's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
-# url: https://manifold-fm1.invalid/words/
-MANIFOLD	manifold
+# TORUS's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://torus-fm1.invalid/words/
+TORUS	torus
 SEL	select
 SEQUENCER	sequencer
 ARP / STOCH	arpeggiator and stochastic rhythm

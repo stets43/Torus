@@ -49,7 +49,7 @@ static void theme_apply(int i)
 }
 
 /* ------------------------------------------------------------------ settings --- */
-#define SET_MAGIC 0x4D4E4632u            /* "MNF2" */
+#define SET_MAGIC 0x54524631u            /* "TRF1" (Torus's own: MANIFOLD's "MNF2" settings read as none, the defaults) */
 typedef struct {
     uint32_t magic;
     uint32_t seed;                       /* the last roll: the same patch at the next power-on */
@@ -83,7 +83,9 @@ static uint8_t set_dirty;
 int manifold_bt_on(void) { return set.bt_on; }
 
 /* a patch: every parameter, the matrix, the macros, the locks and four scenes */
-#define PATCH_MAGIC 0x4D4E504Cu          /* "MNPL" (1.0.9): MNPK's layout; Octaves 1..4, then the keys' registers (Spread 0..3) */
+#define PATCH_MAGIC 0x54525031u          /* "TRP1" (Torus 0.1): MANIFOLD 1.0.9's MNPL layout under Torus's own magic. Only it is
+                                            read: a MANIFOLD patch (MNP...) left in a slot shows as Empty (and is kept:
+                                            app.h). The older magics below are MANIFOLD's, kept until the engine moves on */
 #define PATCH_MAGIC_K 0x4D4E504Bu        /* "MNPK" (1.0.9 tests): six more scales, Octaves to 7, Pluck both ways (Bow) */
 #define PATCH_MAGIC_J 0x4D4E504Au        /* "MNPJ" (1.0.9 tests): MNPI's layout, the Envelopes' 17 */
 #define PATCH_MAGIC_I 0x4D4E5049u        /* "MNPI" (1.0.9 tests): MNPH with the voices' Weight after; Center and Band the formant both ways; its Envelopes of 8 */
@@ -694,6 +696,11 @@ static int patch_read(int slot, patch_t *p)
     int n, old, oldf, oldj, oldk;
     if (slot < 0 || slot >= N_PATCH)
         return 0;
+    {                                    /* (Torus: its own patches alone, MANIFOLD's left as Empty) */
+        uint32_t mg = 0;
+        if (plat_store_head(patch_obj(slot), &mg, 4) != 4 || mg != PATCH_MAGIC)
+            return 0;
+    }
     if (plat_store_size(patch_obj(slot)) == (int)sizeof(patchB_t)) {   /* (the withdrawn MNPB's size: by its magic, as
                                                     MNPG has the same 215 parameters and the same size) */
         uint32_t mg = 0;
@@ -841,7 +848,7 @@ void app_init(void)
     S.transport = 0;                     /* silent at power-on: PLAY starts the generators (the keys play at once) */
     for (i = 0; i < N_PATCH; i++) {
         uint32_t magic;
-        if (plat_store_head(patch_obj((int)i), &magic, 4) == 4 && (magic == PATCH_MAGIC || magic == PATCH_MAGIC_K || magic == PATCH_MAGIC_J || magic == PATCH_MAGIC_I || magic == PATCH_MAGIC_H || magic == PATCH_MAGIC_G || magic == PATCH_MAGIC_A || magic == PATCH_MAGIC_B || magic == PATCH_MAGIC_C || magic == PATCH_MAGIC_D || magic == PATCH_MAGIC_E || magic == PATCH_MAGIC_F || magic == PATCH_MAGIC_9 || magic == PATCH_MAGIC_8))
+        if (plat_store_head(patch_obj((int)i), &magic, 4) == 4 && magic == PATCH_MAGIC)
             patch_here |= 1ull << i;
     }
     if (set.last_patch >= 0)
@@ -3301,6 +3308,11 @@ MAKE_OLD(make_oldE, patchE_t, NUM_PARAMS_E, PATCH_MAGIC_E, NUM_PARAMS_E)
 MAKE_OLD(make_oldF, patchF_t, NUM_PARAMS_F, PATCH_MAGIC_F, NUM_PARAMS_F)
 MAKE_OLD(make_oldH, patchH_t, NUM_PARAMS_H, PATCH_MAGIC_H, NUM_PARAMS_H)
 #undef MAKE_OLD
+void app_host_reboot(void)              /* (the simulator's reboot: RAM forgotten, so a slot counts at boot only by what is in it) */
+{
+    patch_here = 0;
+}
+
 int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "page"))
@@ -3577,6 +3589,21 @@ int app_expect(const char *what, int *got)
         *got = (int)(S.slot[ui.mx_sel].depth * 100.0f + (S.slot[ui.mx_sel].depth < 0.0f ? -0.5f : 0.5f));
     else if (!strncmp(what, "knob_moved", 10))      /* how far the matrix moves a knob from the hand (x 1000) */
         { float v = S.kmod[(what[10] - '0') & 3] - S.macro[(what[10] - '0') & 3]; *got = (int)((v < 0.0f ? -v : v) * 1000.0f); }
+    else if (!strcmp(what, "sound_mark") || !strcmp(what, "sound_same")) {   /* (Torus, a test's): mark the sound (every
+                                                        parameter and the matrix), then: is it still that sound? */
+        static uint32_t marked;
+        uint32_t h = 2166136261u; const uint8_t *b = (const uint8_t *)S.base; unsigned i;
+        for (i = 0; i < sizeof S.base; i++) h = (h ^ b[i]) * 16777619u;
+        b = (const uint8_t *)S.slot;
+        for (i = 0; i < sizeof S.slot; i++) h = (h ^ b[i]) * 16777619u;
+        if (what[6] == 'm') { marked = h; *got = 1; } else *got = h == marked;
+    }
+    else if (!strncmp(what, "pool_keeps_", 11)) {    /* (a test's): slot n's saved copy passes the boot's check (the device
+                                                        erases a copy that fails it: app.h APP_STORE_POOL_FOREIGN) */
+        static uint8_t rec[4096];
+        int sl = atoi(what + 11), n = sl >= 0 && sl < N_PATCH ? plat_store_load(patch_obj(sl), rec, sizeof rec) : -1;
+        *got = n > 0 && !APP_STORE_POOL_FOREIGN(patch_obj(sl), rec, (unsigned)n);
+    }
     else if (!strcmp(what, "rises"))                /* the generators made rises since the last ask: 1 if any */
         { static uint32_t last; *got = S.n_rises != last; last = S.n_rises; }
     else if (!strcmp(what, "clips"))                /* samples the safety clip touched so far */
